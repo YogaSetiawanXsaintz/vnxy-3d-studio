@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash } from 'lucide-react';
+import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
 import { deleteImage, deleteModel, deleteTextured, getImage, getModel, getTextured, putImage, putModel, putTextured } from './lib/imageStore';
 import { projectImageOntoModel } from './ai/projectTexture';
+import { simpleRig } from './ai/simpleRig';
 import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
 
 /**
@@ -46,6 +47,7 @@ export default function App() {
   const [genStatus, setGenStatus] = useState('');
   const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean; colorBack?: boolean } | null>(null);
   const [coloring, setColoring] = useState(false);
+  const [rigging, setRigging] = useState(false);
   const rawModels = useRef<Record<string, Blob>>({});
   const refImages = useRef<Record<string, Blob>>({});
   const importedFile = useRef<File | null>(null);
@@ -246,6 +248,31 @@ export default function App() {
     setNotice(`Memuat ${f.name} ke viewer…`);
   };
 
+  /** Add the simple spine-and-head rig to whatever model is in the viewer (no AI, no GPU). */
+  const rigCurrent = async () => {
+    if (rigging || viewerSource?.kind !== 'url') return;
+    setRigging(true);
+    setNotice('Memasang rig sederhana (tulang punggung, leher, kepala)…');
+    try {
+      const src = await (await fetch(viewerSource.url)).blob();
+      const res = await simpleRig(src);
+      const name = baseName(viewerSource.name).replace(/-rig$/, '') + '-rig.glb';
+      if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
+      const url = URL.createObjectURL(res.blob);
+      lastModelUrl.current = url;
+      importedFile.current = null;
+      setAiModel(null);
+      setModelInfo(null);
+      keepNotice.current = true;
+      setViewerSource({ kind: 'url', url, name });
+      setNotice(`Rig sederhana terpasang: ${res.bones} tulang (leher ${res.neckFound ? 'terdeteksi' : 'diperkirakan'} di ${Math.round(res.neckRatio * 100)}% tinggi model). Animasi "Napas" diputar; pilih Menoleh/Bergoyang/Mengangguk di daftar animasi. Tekan ikon ⬇ di samping daftar animasi untuk mengunduh GLB beserta animasinya. Rig ini tanpa tulang lengan & kaki.`);
+    } catch (e) {
+      setNotice('Gagal memasang rig: ' + ((e as Error)?.message || String(e)));
+    } finally {
+      setRigging(false);
+    }
+  };
+
   /** Color an imported GLB (e.g. made in Google Colab) with a reference photo and keep both as a project. */
   const colorizeImported = async (img: File) => {
     const glb = importedFile.current;
@@ -292,7 +319,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.6</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.7</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
@@ -358,7 +385,13 @@ export default function App() {
             {viewerSource && <button className="import-glb" onClick={() => { setViewerSource(null); setModelInfo(null); setNotice('Viewer dikosongkan.'); }}><Eraser size={15} /> Clear viewer</button>}
           </div>
           {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && colorTools}
-          {viewerSource?.kind === 'url' && (!aiModel || viewerSource.url !== aiModel.url) && <div className="viewer-actions">
+          {viewerSource?.kind === 'url' && modelInfo && !modelInfo.skinned && <div className="viewer-actions">
+            {rigging
+              ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memasang rig…</span>
+              : <button className="import-glb" onClick={rigCurrent}><Bone size={15} /> Rig sederhana (tanpa AI)</button>}
+            <span className="hint-text">Menambah tulang punggung, leher & kepala untuk animasi ringan. Warnai model dulu sebelum memasang rig.</span>
+          </div>}
+          {viewerSource?.kind === 'url' && (!aiModel || viewerSource.url !== aiModel.url) && !modelInfo?.skinned && <div className="viewer-actions">
             {coloring
               ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses warna…</span>
               : <label className="import-glb"><Palette size={15} /> Warnai dari gambar…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) colorizeImported(f); e.target.value = ''; }} /></label>}
