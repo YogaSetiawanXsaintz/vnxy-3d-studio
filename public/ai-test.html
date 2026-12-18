@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VNXY 3D STUDIO — AI engine test</title>
+<style>body{font:14px system-ui;background:#070b16;color:#dceaff;padding:16px;max-width:760px;margin:auto}button{padding:10px 14px;font-weight:700;margin:4px 4px 4px 0}pre{background:#0b1222;padding:10px;white-space:pre-wrap;word-break:break-all;font-size:12px}img{max-width:160px}</style></head>
+<body>
+<h2>VNXY 3D STUDIO · AI engine test</h2>
+<p>Diagnostic page: calls the public Hugging Face Space <b>tencent/Hunyuan3D-2</b> (endpoint <code>/shape_generation</code>) directly from this browser. No token, no paid service.</p>
+<button id="run">Run test (example image)</button>
+<img id="img" alt="">
+<pre id="log"></pre>
+<script>
+const BASE = 'https://tencent-hunyuan3d-2.hf.space';
+const EXAMPLE = 'https://huggingface.co/spaces/tencent/Hunyuan3D-2/resolve/main/assets/example_images/example_000.png';
+const logEl = document.getElementById('log');
+const t0 = () => performance.now();
+let start = 0;
+const log = (m) => { logEl.textContent += `[${((performance.now()-start)/1000).toFixed(1)}s] ${m}\n`; };
+document.getElementById('run').onclick = async () => {
+  logEl.textContent = ''; start = t0();
+  try {
+    log('1. Downloading example image…');
+    const imgRes = await fetch(EXAMPLE);
+    if (!imgRes.ok) throw new Error('example image HTTP ' + imgRes.status);
+    const blob = await imgRes.blob();
+    document.getElementById('img').src = URL.createObjectURL(blob);
+    log(`   ok, ${blob.size} bytes`);
+
+    log('2. Uploading to Space…');
+    const fd = new FormData(); fd.append('files', blob, 'input.png');
+    const up = await fetch(BASE + '/upload', { method: 'POST', body: fd });
+    log('   HTTP ' + up.status);
+    if (!up.ok) throw new Error('upload failed: ' + (await up.text()).slice(0, 300));
+    const [path] = await up.json();
+    log('   path ' + path);
+
+    log('3. Starting /shape_generation…');
+    const file = { path, meta: { _type: 'gradio.FileData' }, orig_name: 'input.png' };
+    const call = await fetch(BASE + '/call/shape_generation', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: [null, file, null, null, null, null, 30, 5, 1234, 256, true, 8000, true] }),
+    });
+    log('   HTTP ' + call.status);
+    if (!call.ok) throw new Error('call failed: ' + (await call.text()).slice(0, 300));
+    const { event_id } = await call.json();
+    log('   event ' + event_id + ' — waiting for GPU (can take 30s–several minutes)…');
+
+    const res = await fetch(BASE + '/call/shape_generation/' + event_id);
+    const text = await res.text();
+    log('4. Raw result (first 900 chars):\n' + text.slice(0, 900));
+    const m = text.match(/event: (\w+)\ndata: (.*)/g);
+    const last = m ? m[m.length - 1] : '';
+    if (!last.startsWith('event: complete')) throw new Error('Space did not complete: ' + last.slice(0, 400));
+    const data = JSON.parse(last.replace(/^event: complete\ndata: /, ''));
+    const out = data[0];
+    const url = out.url || (BASE + '/file=' + out.path);
+    log('5. Downloading result ' + url);
+    const glbRes = await fetch(url);
+    const buf = new Uint8Array(await glbRes.arrayBuffer());
+    const magic = String.fromCharCode(...buf.slice(0, 4));
+    log(`   HTTP ${glbRes.status}, ${buf.length} bytes, magic="${magic}"`);
+    log('   mesh stats: ' + JSON.stringify(data[2]).slice(0, 300));
+    log(magic === 'glTF' ? 'RESULT: PASS — real binary glTF (GLB) received' : 'RESULT: FAIL — not a GLB file');
+  } catch (e) {
+    log('RESULT: FAIL — ' + (e && e.message ? e.message : e));
+  }
+};
+</script>
+</body></html>
