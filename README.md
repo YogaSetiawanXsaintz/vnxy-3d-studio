@@ -21,5 +21,11 @@ Run `npm install` then `npm run dev`.
 - Build command: `npm run build`
 - Build output directory: `dist`
 
+## AI image-to-3D (v1.2, beta)
+- "Generate 3D" sends the uploaded image to the free public Hugging Face Space `tencent/Hunyuan3D-2` (open-source model) directly from the browser. No API key or token is used or stored.
+- Output: untextured mesh as GLB (validated by its `glTF` header), stored in the browser's IndexedDB and downloadable.
+- Limit: Hugging Face ZeroGPU gives each visitor a small free daily GPU quota (per IP when not logged in). When it runs out, the app shows the Space's quota message.
+- Category/style selectors do not affect the result yet. Rigging and animation are not implemented yet.
+
 ## Important
-This initial frontend does **not** generate a 3D mesh from an image. A compatible, tested image-to-3D inference worker must be configured separately. Do not expose private API tokens in browser code. Browser-local projects can be lost when site data is cleared; download and back up exported models.
+Do not expose private API tokens in browser code. Browser-local projects can be lost when site data is cleared; download and back up exported models.
