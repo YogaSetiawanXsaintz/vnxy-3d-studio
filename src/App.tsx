@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone } from 'lucide-react';
+import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone, ImagePlus } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
-import { deleteImage, deleteModel, deleteTextured, getImage, getModel, getTextured, putImage, putModel, putTextured } from './lib/imageStore';
+import { deleteBack, deleteImage, deleteModel, deleteTextured, getBack, getImage, getModel, getTextured, putBack, putImage, putModel, putTextured } from './lib/imageStore';
 import { projectImageOntoModel } from './ai/projectTexture';
 import { simpleRig } from './ai/simpleRig';
 import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
@@ -10,7 +10,7 @@ import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } 
  * `image` = legacy field (old versions saved a temporary blob: URL here, which breaks after reload).
  * `stored` = true when the original image file is saved in IndexedDB (see lib/imageStore.ts).
  */
-type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean; colorBack?: boolean };
+type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean; colorBack?: boolean; hasBack?: boolean };
 
 const DB = 'vnxy-3d-studio-projects';
 function loadProjects(): Project[] {
@@ -50,6 +50,7 @@ export default function App() {
   const [rigging, setRigging] = useState(false);
   const rawModels = useRef<Record<string, Blob>>({});
   const refImages = useRef<Record<string, Blob>>({});
+  const backImages = useRef<Record<string, Blob>>({});
   const importedFile = useRef<File | null>(null);
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
   const abortGen = useRef<AbortController | null>(null);
@@ -154,15 +155,18 @@ export default function App() {
 
   const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
-  const colorNotice = (mode: boolean | 'auto', res: { fromBack: boolean; matchFront: number; matchBack: number }) => {
+  const colorNotice = (mode: boolean | 'auto' | 'keep', res: { fromBack: boolean; matchFront: number; matchBack: number }) => {
     const side = res.fromBack ? 'sisi -Z model' : 'sisi +Z model';
     const how = mode === 'auto'
       ? `Arah depan dideteksi otomatis dari siluet (cocok ${Math.round(Math.max(res.matchFront, res.matchBack) * 100)}%): gambar ditempel di ${side}.`
-      : `Arah dibalik manual: gambar ditempel di ${side}.`;
-    return `${how} Belakang diberi warna tepi terdekat (mis. rambut). Jika wajah masih tampak di belakang, tekan "Balik arah warna".`;
+      : mode === 'keep' ? `Gambar depan tetap di ${side}.` : `Arah dibalik manual: gambar ditempel di ${side}.`;
+    const backText = (res as { usedBackImage?: boolean }).usedBackImage
+      ? 'Belakang memakai gambar belakang yang kamu unggah.'
+      : 'Belakang diberi warna tepi terdekat (mis. rambut) — unggah "Gambar belakang…" untuk hasil lebih tepat.';
+    return `${how} ${backText} Jika wajah tampak di belakang, tekan "Balik arah warna".`;
   };
 
-  const colorize = async (fromBack: boolean | 'auto') => {
+  const colorize = async (fromBack: boolean | 'auto', keepSide = false) => {
     if (!aiModel || coloring) return;
     const id = aiModel.projectId;
     const project = projects.find((p) => p.id === id);
@@ -174,18 +178,32 @@ export default function App() {
       if (!raw) throw new Error('model asli tidak ditemukan di browser ini');
       if (!img) throw new Error('gambar referensi tidak ditemukan di browser ini');
       rawModels.current[id] = raw;
-      const res = await projectImageOntoModel(raw, img, { fromBack });
+      const back = backImages.current[id] ?? (project?.hasBack ? await getBack(id).catch(() => undefined) : undefined);
+      if (back) backImages.current[id] = back;
+      const res = await projectImageOntoModel(raw, img, { fromBack, backImage: back });
       let saved = true;
       try { await putTextured(id, res.blob); } catch { saved = false; }
       if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasTexture: true, colorBack: res.fromBack } : p)));
       keepNotice.current = true;
       showModel(id, res.blob, baseName(project?.name || 'model') + '-3d-warna.glb', true, res.fromBack);
-      setNotice(colorNotice(fromBack, res));
+      setNotice(colorNotice(keepSide ? 'keep' : fromBack, res));
     } catch (e) {
       setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
     } finally {
       setColoring(false);
     }
+  };
+
+  /** Use a picture of the character seen from behind for the back side, then recolour. */
+  const addBackImage = async (img: File) => {
+    if (!aiModel || coloring) return;
+    if (!img.type.startsWith('image/')) { setNotice('Pilih file gambar JPG, PNG, atau WEBP untuk tampak belakang.'); return; }
+    const id = aiModel.projectId;
+    backImages.current[id] = img;
+    let saved = true;
+    try { await putBack(id, img); } catch { saved = false; }
+    if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasBack: true } : p)));
+    await colorize(aiModel.colorBack ?? 'auto', aiModel.colorBack !== undefined);
   };
 
   const showRaw = async () => {
@@ -204,6 +222,7 @@ export default function App() {
         : aiModel.textured
           ? <>
             <button className="import-glb" onClick={() => colorize(!aiModel.colorBack)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
+            <label className="import-glb"><ImagePlus size={15} /> Gambar belakang…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addBackImage(f); e.target.value = ''; }} /></label>
             <button className="import-glb" onClick={showRaw}><CircleSlash size={15} /> Tanpa warna</button>
           </>
           : <button className="import-glb" onClick={() => colorize('auto')}><Palette size={15} /> Warnai dari gambar</button>}
@@ -230,6 +249,8 @@ export default function App() {
     deleteImage(id).catch(() => { /* nothing stored */ });
     deleteModel(id).catch(() => { /* nothing stored */ });
     deleteTextured(id).catch(() => { /* nothing stored */ });
+    deleteBack(id).catch(() => { /* nothing stored */ });
+    delete backImages.current[id];
     delete rawModels.current[id];
     setProjects((v) => v.filter((p) => p.id !== id));
     if (selected?.id === id) setSelected(null);
@@ -319,7 +340,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.7</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.8</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 

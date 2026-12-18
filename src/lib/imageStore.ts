@@ -54,3 +54,9 @@ const texKey = (id: string) => 'tex:' + id;
 export const putTextured = (id: string, glb: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(glb, texKey(id)));
 export const getTextured = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(texKey(id)));
 export const deleteTextured = (id: string) => run<undefined>('readwrite', (s) => s.delete(texKey(id)));
+
+// Optional picture of the character seen from behind (used for the back when colouring).
+const backKey = (id: string) => 'back:' + id;
+export const putBack = (id: string, img: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(img, backKey(id)));
+export const getBack = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(backKey(id)));
+export const deleteBack = (id: string) => run<undefined>('readwrite', (s) => s.delete(backKey(id)));

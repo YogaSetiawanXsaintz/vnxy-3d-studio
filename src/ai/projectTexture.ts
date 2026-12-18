@@ -15,8 +15,8 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  *   picture silhouette and with its mirror image (unless the caller forces a side).
  * Honest limits: back and sides are estimates; parts hidden behind others get the colour in front of them.
  */
-export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number };
+export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -204,10 +204,20 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const matchBack = iou(meshMask, picMask, gw, gh, true);
   const fromBack = opts.fromBack === undefined || opts.fromBack === 'auto' ? matchBack > matchFront + 0.01 : opts.fromBack;
 
-  // Atlas: left half = picture (edges padded), right half = nearest-edge colours for the back.
+  // Atlas: left half = front picture (edges padded); right half = back picture if given,
+  // otherwise nearest-edge colours of the front picture.
   const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
   ax2.drawImage(padOpaque(keyed), 0, 0);
-  ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
+  let usedBackImage = false;
+  if (opts.backImage) {
+    const backBmp = await createImageBitmap(opts.backImage);
+    const back = analyse(backBmp);
+    ax2.drawImage(padOpaque(keyedTile(backBmp, back.rect, back.bg, tw, th)), tw, 0);
+    backBmp.close?.();
+    usedBackImage = true;
+  } else {
+    ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
+  }
   const texture = new THREE.CanvasTexture(atlas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.name = 'vnxy_projected';
@@ -232,6 +242,8 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
+        // A picture taken from behind shows the character mirrored left↔right.
+        if (half === 0.5 && usedBackImage) u = 1 - u;
         const v = (p.y - box.min.y) / (size.y || 1);
         uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
@@ -251,5 +263,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage };
 }
