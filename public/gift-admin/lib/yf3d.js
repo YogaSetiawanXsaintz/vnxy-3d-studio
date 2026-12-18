@@ -298,7 +298,11 @@ var YF3D = (function () {
         hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0x606070); hemi.intensity = 1.05;
         key.intensity = 0.5; fill.intensity = 0.2;
       }
-      new THREE.GLTFLoader().load(info.url, function (gltf) { onModel(gltf.scene, gltf.animations); }, function (xhr) {
+      new THREE.GLTFLoader().load(info.url, function (gltf) {
+        // gift online: satukan & ringankan model (hemat memori HP), animasi bawaan tidak dipakai
+        if (info.soft && window.YFParted && window.YFParted.lite) { try { onModel(window.YFParted.lite(gltf.scene), null); return; } catch (e) {} }
+        onModel(gltf.scene, gltf.animations);
+      }, function (xhr) {
       if (opts.onProgress && xhr.total > 0) opts.onProgress(Math.round(xhr.loaded / xhr.total * 100));
     }, function (err) {
       if (window.console) console.error('Model 3D gagal dimuat', err);

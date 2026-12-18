@@ -75,10 +75,111 @@
   function neon(g, w) { g.strokeStyle = '#5fd4ff'; g.lineWidth = w; g.lineCap = 'round'; g.shadowColor = '#3ab8ff'; g.shadowBlur = 14; }
 
   /** Normal halus: titik di posisi yang sama (sambungan tekstur) dihitung bersama. */
+  /** Penggabungan titik per sel kisi (vertex clustering). Kisi diperkasar sampai jumlah segitiga <= maxTri. */
+  function decimate(P, U, C, I, Mt, maxTri, keepUV) {
+    var n = P.length / 3, mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (var i = 0; i < n; i++) for (var a = 0; a < 3; a++) { var v = P[i * 3 + a]; if (v < mn[a]) mn[a] = v; if (v > mx[a]) mx[a] = v; }
+    var ext = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) || 1, G = 300, out = null;
+    for (var tries = 0; tries < 8; tries++, G = Math.floor(G * 0.8)) {
+      var cell = ext / G, map = new Map(), cid = new Int32Array(n), cc = 0;
+      for (var j = 0; j < n; j++) {
+        var key = Math.floor((P[j * 3] - mn[0]) / cell) + (G + 1) * (Math.floor((P[j * 3 + 1] - mn[1]) / cell) + (G + 1) * Math.floor((P[j * 3 + 2] - mn[2]) / cell));
+        var c = map.get(key); if (c === undefined) { c = cc++; map.set(key, c); } cid[j] = c;
+      }
+      map = null;
+      var keep = 0, T3 = I.length / 3;
+      for (var t = 0; t < T3; t++) { var A = cid[I[t * 3]], B = cid[I[t * 3 + 1]], D = cid[I[t * 3 + 2]]; if (A !== B && B !== D && A !== D) keep++; }
+      if (keep > maxTri && tries < 7) continue;
+      var NP = new Float32Array(cc * 3), NU = new Float32Array(cc * 2), NC = new Float32Array(cc * 3), w = new Float32Array(cc), seen = new Uint8Array(cc);
+      for (var q = 0; q < n; q++) {
+        var o = cid[q]; w[o]++;
+        NP[o * 3] += P[q * 3]; NP[o * 3 + 1] += P[q * 3 + 1]; NP[o * 3 + 2] += P[q * 3 + 2];
+        NC[o * 3] += C[q * 3]; NC[o * 3 + 1] += C[q * 3 + 1]; NC[o * 3 + 2] += C[q * 3 + 2];
+        if (keepUV) { if (!seen[o]) { seen[o] = 1; NU[o * 2] = U[q * 2]; NU[o * 2 + 1] = U[q * 2 + 1]; } }
+        else { NU[o * 2] += U[q * 2]; NU[o * 2 + 1] += U[q * 2 + 1]; }
+      }
+      for (var r = 0; r < cc; r++) {
+        var k = 1 / w[r]; NP[r * 3] *= k; NP[r * 3 + 1] *= k; NP[r * 3 + 2] *= k; NC[r * 3] *= k; NC[r * 3 + 1] *= k; NC[r * 3 + 2] *= k;
+        if (!keepUV) { NU[r * 2] *= k; NU[r * 2 + 1] *= k; }
+      }
+      var NI = new Uint32Array(keep * 3), NM = new Uint8Array(keep), z = 0;
+      for (var t2 = 0; t2 < T3; t2++) {
+        var a1 = cid[I[t2 * 3]], b1 = cid[I[t2 * 3 + 1]], d1 = cid[I[t2 * 3 + 2]];
+        if (a1 !== b1 && b1 !== d1 && a1 !== d1) { NI[z * 3] = a1; NI[z * 3 + 1] = b1; NI[z * 3 + 2] = d1; NM[z] = Mt[t2]; z++; }
+      }
+      out = { P: NP, U: NU, C: NC, I: NI, M: NM };
+      break;
+    }
+    return out;
+  }
+
+  /** Gabung semua mesh → satu geometri (warna per titik) + material per mesh; diringankan bila terlalu padat. */
+  function mergeScene(scene, texture) {
+    // Gabungkan SEMUA mesh di GLB (banyak model punya rambut/baju/badan sebagai mesh terpisah).
+    // Warna disatukan ke warna per titik; tiap mesh sumber tetap memakai tekstur & materialnya sendiri.
+    scene.updateMatrixWorld(true);
+    var srcs = []; scene.traverse(function (o) { if (o.isMesh && o.geometry && o.geometry.attributes.position) srcs.push(o); });
+    // Hitung dulu ukurannya, lalu isi array bertipe (hemat memori untuk model besar hasil AI)
+    var nV = 0, nI = 0, gs = [];
+    srcs.forEach(function (m) {
+      var g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld); gs.push(g);
+      nV += g.attributes.position.count; nI += g.index ? g.index.count : g.attributes.position.count;
+    });
+    var aP = new Float32Array(nV * 3), aU = new Float32Array(nV * 2), aC = new Float32Array(nV * 3), aI = new Uint32Array(nI);
+    var triMat = new Uint8Array(nI / 3), mats = [], col = new T.Color(), vo = 0, io = 0, anyMap = false;
+    srcs.forEach(function (m, si) {
+      var g = gs[si], n = g.attributes.position.count, base = vo, mm = [].concat(m.material)[0] || {};
+      var map = (srcs.length === 1 && texture) || mm.map || null; if (map) anyMap = true;
+      var mi = Math.min(mats.length, 255);
+      mats.push(new T.MeshStandardMaterial({ map: map, vertexColors: true, color: 0xffffff, roughness: 0.6, metalness: 0,
+        transparent: !!mm.transparent, opacity: mm.opacity == null ? 1 : mm.opacity, side: mm.side || T.FrontSide }));
+      var pa = g.attributes.position, ua = g.attributes.uv, ca = g.attributes.color;
+      var cn = ca && ca.normalized ? (ca.array instanceof Uint8Array ? 255 : ca.array instanceof Uint16Array ? 65535 : 1) : 1;
+      if (!ca) { if (map) col.setRGB(1, 1, 1); else if (mm.color) col.copy(mm.color); else col.setRGB(0.87, 0.87, 0.87); }
+      for (var i = 0; i < n; i++, vo++) {
+        aP[vo * 3] = pa.getX(i); aP[vo * 3 + 1] = pa.getY(i); aP[vo * 3 + 2] = pa.getZ(i);
+        if (ua) { aU[vo * 2] = ua.getX(i); aU[vo * 2 + 1] = ua.getY(i); }
+        if (ca) { aC[vo * 3] = ca.getX(i) / cn; aC[vo * 3 + 1] = ca.getY(i) / cn; aC[vo * 3 + 2] = ca.getZ(i) / cn; }
+        else { aC[vo * 3] = col.r; aC[vo * 3 + 1] = col.g; aC[vo * 3 + 2] = col.b; }
+      }
+      var ix = g.index ? g.index.array : null, cnt = ix ? ix.length : n;
+      for (var k = 0; k < cnt; k++) aI[io + k] = base + (ix ? ix[k] : k);
+      triMat.fill(mi, io / 3, (io + cnt) / 3); io += cnt;
+      g.dispose();
+    });
+    gs = null;
+    // Model terlalu padat (hasil AI bisa 300-400 ribu segitiga) -> diringankan dengan penggabungan titik
+    // dalam kisi 3D supaya HP tidak kehabisan memori. Bentuk & warna tetap, detail halus sedikit berkurang.
+    var MAX_TRI = 110000;
+    if (aI.length / 3 > MAX_TRI) {
+      var red = decimate(aP, aU, aC, aI, triMat, MAX_TRI, anyMap);
+      aP = red.P; aU = red.U; aC = red.C; aI = red.I; triMat = red.M;
+    }
+    var geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(aP, 3));
+    geo.setAttribute('uv', new T.BufferAttribute(aU, 2));
+    geo.setAttribute('color', new T.BufferAttribute(aC, 3));
+    geo.setIndex(new T.BufferAttribute(aI, 1));
+    return { geo: geo, mats: mats, triMat: triMat };
+  }
+
+  /** Untuk model utuh: ganti isi adegan GLB dengan satu mesh ringan (dipakai mesin yf3d untuk gift online). */
+  function lite(scene) {
+    var mg = mergeScene(scene, null); smoothNormals(mg.geo);
+    var g = mg.geo, M = mg.triMat, order = [];
+    if (mg.mats.length > 1) { var byM = {}; for (var t = 0; t < M.length; t++) (byM[M[t]] = byM[M[t]] || []).push(t);
+      var I = g.index.array, NI = new Uint32Array(I.length), z = 0;
+      Object.keys(byM).forEach(function (k) { var L = byM[k], st = z; L.forEach(function (t) { NI[z++] = I[t * 3]; NI[z++] = I[t * 3 + 1]; NI[z++] = I[t * 3 + 2]; }); g.addGroup(st, z - st, +k); });
+      g.setIndex(new T.BufferAttribute(NI, 1)); }
+    var grp = new T.Group(); grp.add(new T.Mesh(g, mg.mats.length === 1 ? mg.mats[0] : mg.mats));
+    scene.traverse(function (o) { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+    return grp;
+  }
+
   function smoothNormals(geo) {
     var pa = geo.attributes.position.array, ix = geo.index.array, n = pa.length / 3, key = new Map(), grp = new Int32Array(n), cnt = 0;
     for (var i = 0; i < n; i++) {
-      var k = Math.round(pa[i * 3] * 1e4) + ',' + Math.round(pa[i * 3 + 1] * 1e4) + ',' + Math.round(pa[i * 3 + 2] * 1e4);
+      var k = (Math.round(pa[i * 3] * 1e4) * 73856093) ^ (Math.round(pa[i * 3 + 1] * 1e4) * 19349663) ^ (Math.round(pa[i * 3 + 2] * 1e4) * 83492791);
       var g = key.get(k); if (g === undefined) { g = cnt++; key.set(k, g); } grp[i] = g;
     }
     var A = new Float32Array(cnt * 3), v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3(), cb = new T.Vector3(), ab = new T.Vector3();
@@ -101,35 +202,7 @@
 
   function build(scene, texture, presetName) {
     var C = typeof presetName === 'object' && presetName ? fromData(presetName) : (PRESETS[presetName] || PRESETS.robot);
-    // Gabungkan SEMUA mesh di GLB (banyak model punya rambut/baju/badan sebagai mesh terpisah).
-    // Warna disatukan ke warna per titik; tiap mesh sumber tetap memakai tekstur & materialnya sendiri.
-    scene.updateMatrixWorld(true);
-    var srcs = []; scene.traverse(function (o) { if (o.isMesh && o.geometry && o.geometry.attributes.position) srcs.push(o); });
-    var aP = [], aU = [], aC = [], aI = [], triMat = [], mats = [], col = new T.Color();
-    srcs.forEach(function (m) {
-      var g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld);
-      var n = g.attributes.position.count, base = aP.length / 3, mm = [].concat(m.material)[0] || {};
-      var map = (srcs.length === 1 && texture) || mm.map || null;
-      var mi = mats.length;
-      mats.push(new T.MeshStandardMaterial({ map: map, vertexColors: true, color: 0xffffff, roughness: 0.6, metalness: 0,
-        transparent: !!mm.transparent, opacity: mm.opacity == null ? 1 : mm.opacity, side: mm.side || T.FrontSide }));
-      var pa = g.attributes.position, ua = g.attributes.uv, ca = g.attributes.color;
-      var cn = ca && ca.normalized ? (ca.array instanceof Uint8Array ? 255 : ca.array instanceof Uint16Array ? 65535 : 1) : 1;
-      if (!ca) { if (map) col.setRGB(1, 1, 1); else if (mm.color) col.copy(mm.color); else col.setRGB(0.87, 0.87, 0.87); }
-      for (var i = 0; i < n; i++) {
-        aP.push(pa.getX(i), pa.getY(i), pa.getZ(i));
-        aU.push(ua ? ua.getX(i) : 0, ua ? ua.getY(i) : 0);
-        if (ca) aC.push(ca.getX(i) / cn, ca.getY(i) / cn, ca.getZ(i) / cn); else aC.push(col.r, col.g, col.b);
-      }
-      var ix = g.index ? g.index.array : null, cnt = ix ? ix.length : n;
-      for (var k = 0; k < cnt; k++) aI.push(base + (ix ? ix[k] : k));
-      for (var k2 = 0; k2 < cnt; k2 += 3) triMat.push(mi);
-    });
-    var geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(aP, 3));
-    geo.setAttribute('uv', new T.Float32BufferAttribute(aU, 2));
-    geo.setAttribute('color', new T.Float32BufferAttribute(aC, 3));
-    geo.setIndex(aI);
+    var mg = mergeScene(scene, texture), geo = mg.geo, mats = mg.mats, triMat = mg.triMat;
     smoothNormals(geo);
     var mat = mats.length === 1 ? mats[0] : mats;
     geo.computeBoundingBox();
@@ -298,5 +371,5 @@
     };
   }
 
-  global.YFParted = { build: build, debugColors: false };
+  global.YFParted = { build: build, lite: lite, debugColors: false };
 })(window);
