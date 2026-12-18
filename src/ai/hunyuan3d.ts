@@ -54,6 +54,48 @@ export async function checkEngine(): Promise<boolean> {
   try { await findFnIndex(); return true; } catch { return false; }
 }
 
+/** Every address where the Space might serve the finished GLB, most likely first. */
+export function resultCandidates(output: unknown[]): string[] {
+  const urls: string[] = [];
+  const out = output[0] as { url?: string | null; path?: string } | string | null;
+  const path = typeof out === 'string' ? out : out?.path || '';
+  const html = typeof output[1] === 'string' ? output[1] : '';
+  // The Space serves its save folder (gradio_cache/<uuid>/…) at /static/<uuid>/…
+  const iframe = html.match(/src=["']\/static\/([^"']+)\/[^"'/]+["']/);
+  if (iframe) urls.push(`${BASE}/static/${iframe[1]}/white_mesh.glb`);
+  const cache = path.match(/gradio_cache\/(.+)$/);
+  if (cache) urls.push(`${BASE}/static/${cache[1]}`);
+  if (typeof out === 'object' && out?.url) urls.push(out.url);
+  if (path) urls.push(`${BASE}/file=${path}`);
+  return [...new Set(urls)];
+}
+
+async function tryFetch(url: string, signal?: AbortSignal): Promise<ArrayBuffer | string> {
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return `HTTP ${res.status}`;
+    const buf = await res.arrayBuffer();
+    const head = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(4, buf.byteLength)));
+    return head === 'glTF' ? buf : 'bukan GLB';
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw e;
+    return 'diblokir/gagal koneksi';
+  }
+}
+
+/** Download the GLB: first directly, then through this site's own Cloudflare function (/api/model). */
+async function downloadResult(output: unknown[], signal?: AbortSignal): Promise<ArrayBuffer> {
+  const tried: string[] = [];
+  for (const url of resultCandidates(output)) {
+    const direct = await tryFetch(url, signal);
+    if (typeof direct !== 'string') return direct;
+    const viaSite = await tryFetch('/api/model?url=' + encodeURIComponent(url), signal);
+    if (typeof viaSite !== 'string') return viaSite;
+    tried.push(`${url.replace(BASE, '')} → langsung: ${direct}, via situs: ${viaSite}`);
+  }
+  throw new AiError('AI selesai, tetapi file GLB hasilnya tidak bisa diunduh. Detail: ' + (tried.join(' | ') || 'Space tidak mengirim alamat file.'), 'network');
+}
+
 export async function generateShape(image: Blob, onProgress: (p: GenProgress) => void, signal?: AbortSignal): Promise<Blob> {
   try {
     onProgress({ stage: 'connect' });
@@ -120,16 +162,10 @@ export async function generateShape(image: Blob, onProgress: (p: GenProgress) =>
       }
     }
     reader.cancel().catch(() => {});
-    if (!output || !output[0]) throw new AiError('Space selesai tanpa mengirim file model.', 'space');
+    if (!output || (!output[0] && !output[1])) throw new AiError('Space selesai tanpa mengirim file model.', 'space');
 
-    const out = output[0] as { url?: string; path: string };
-    const url = out.url || `${BASE}/file=${out.path}`;
     onProgress({ stage: 'download' });
-    const glbRes = await fetch(url, { signal });
-    if (!glbRes.ok) throw new AiError(`Gagal mengunduh hasil model (HTTP ${glbRes.status}).`, 'network');
-    const buf = await glbRes.arrayBuffer();
-    const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-    if (String.fromCharCode(...head) !== 'glTF') throw new AiError('File hasil bukan GLB yang valid, jadi tidak dipakai.', 'invalid');
+    const buf = await downloadResult(output, signal);
     return new Blob([buf], { type: 'model/gltf-binary' });
   } catch (e) {
     if (e instanceof AiError) throw e;
