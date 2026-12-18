@@ -313,7 +313,10 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
     if (!c) return;
     c.camera.position.copy(c.home.position);
     c.controls.target.copy(c.home.target);
+    // Update once without damping so leftover swing from earlier drags is cleared.
+    c.controls.enableDamping = false;
     c.controls.update();
+    c.controls.enableDamping = true;
   };
   const selectClip = (i: number) => {
     const c = core.current;

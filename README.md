@@ -7,7 +7,10 @@ Personal browser-based workspace for preparing character references and viewing 
 - No login, registration, admin panel, or account system.
 - Local browser project list.
 - Image upload and preview (JPG/PNG/WEBP, 12 MB limit).
-- Three.js viewport placeholder and GLB import preview.
+- Three.js 3D viewer (v1.1): drag to orbit 360°, pinch/scroll and buttons to zoom, camera reset, auto-rotate, automatic centering/fitting, model info (meshes, triangles, skeleton, animations), playback of animations embedded in a GLB.
+- GLB/GLTF import (single-file .gltf only; Draco-compressed files not supported yet).
+- Built-in test mannequin to try the viewer — procedural geometry, not an AI result.
+- Reference images are stored in the browser's IndexedDB so they survive a page reload.
 - Rigging, animation, and cloud AI are explicitly marked as not connected / coming soon.
 
 ## Development
