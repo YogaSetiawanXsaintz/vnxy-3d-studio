@@ -5,66 +5,153 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
- * Colors an untextured AI mesh by projecting the original reference image onto it from the front.
+ * Colors an untextured AI mesh by projecting the original reference picture onto it.
  * Runs entirely in the browser (no GPU quota, no network).
  *
- * Honest limits: the front matches the picture; the back gets a blurred copy of the picture (so the
- * face is not printed on the back of the head) and sides are stretched. It is not real texture generation.
+ * - Front-facing surfaces get the picture itself.
+ * - Back-facing surfaces get the colour of the nearest silhouette edge of the picture
+ *   (so the back of the head becomes hair colour instead of a copy of the face).
+ * - Which side of the mesh is the front is detected by comparing the mesh silhouette with the
+ *   picture silhouette and with its mirror image (unless the caller forces a side).
+ * Honest limits: back and sides are estimates; parts hidden behind others get the colour in front of them.
  */
-export type ProjectOptions = { fromBack?: boolean; tileSize?: number };
+export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-/** Find the character inside the picture: transparent pixels or pixels close to the corner (background) colour are ignored. */
-function foregroundRect(img: ImageBitmap): Rect {
-  const scale = Math.min(1, 400 / Math.max(img.width, img.height));
-  const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+const canvas = (w: number, h: number) => {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(img, 0, 0, w, h);
-  const d = ctx.getImageData(0, 0, w, h).data;
-  const px = (x: number, y: number) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
-  const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  return c;
+};
+const ctx2d = (c: HTMLCanvasElement) => c.getContext('2d', { willReadFrequently: true })!;
+
+/** Background colour (average of the corners) and character bounding box. */
+function analyse(img: ImageBitmap): { bg: number[]; rect: Rect } {
+  const scale = Math.min(1, 400 / Math.max(img.width, img.height));
+  const c = canvas(img.width * scale, img.height * scale), x = ctx2d(c);
+  x.drawImage(img, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
+  const at = (px: number, py: number) => { const i = (py * w + px) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+  const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
   const bg = [0, 1, 2].map((k) => corners.reduce((a, cc) => a + cc[k], 0) / 4);
   let minX = w, minY = h, maxX = -1, maxY = -1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const [r, g, b, a] = px(x, y);
-      if (a < 128) continue;
-      const dist = Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]);
-      if (dist < 60) continue;
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+    const [r, g, b, a] = at(px, py);
+    if (a < 128 || Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) < 60) continue;
+    if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py;
+  }
+  const rect = maxX < 0 ? { x: 0, y: 0, w: img.width, h: img.height }
+    : { x: minX / scale, y: minY / scale, w: (maxX - minX + 1) / scale, h: (maxY - minY + 1) / scale };
+  return { bg, rect };
+}
+
+/** The character cropped to its bounding box, with the background made transparent. */
+function keyedTile(img: ImageBitmap, r: Rect, bg: number[], tw: number, th: number): HTMLCanvasElement {
+  const c = canvas(tw, th), x = ctx2d(c);
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  const id = x.getImageData(0, 0, c.width, c.height), d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 128 || Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < 60) d[i + 3] = 0;
+    else d[i + 3] = 255;
+  }
+  x.putImageData(id, 0, 0);
+  return c;
+}
+
+/** Fill transparent pixels with the colour of nearby opaque pixels (pull-push); result is fully opaque. */
+function padOpaque(src: HTMLCanvasElement): HTMLCanvasElement {
+  const levels: HTMLCanvasElement[] = [];
+  let cur = src;
+  while (cur.width > 1 || cur.height > 1) {
+    const n = canvas(Math.max(1, cur.width >> 1), Math.max(1, cur.height >> 1));
+    n.getContext('2d')!.drawImage(cur, 0, 0, n.width, n.height);
+    levels.push(n); cur = n;
+  }
+  const out = canvas(src.width, src.height), o = ctx2d(out);
+  for (let i = levels.length - 1; i >= 0; i--) o.drawImage(levels[i], 0, 0, out.width, out.height);
+  o.drawImage(src, 0, 0);
+  const id = o.getImageData(0, 0, out.width, out.height);
+  for (let i = 3; i < id.data.length; i += 4) id.data[i] = 255;
+  o.putImageData(id, 0, 0);
+  return out;
+}
+
+/** Inside the character: colour of the nearest silhouette edge (a few pixels in). Used for the back. */
+function edgeColourTile(keyed: HTMLCanvasElement, tw: number, th: number): HTMLCanvasElement {
+  const lw = 160, lh = Math.max(8, Math.round((160 * keyed.height) / keyed.width));
+  const small = canvas(lw, lh), sx = ctx2d(small);
+  sx.drawImage(keyed, 0, 0, lw, lh);
+  const id = sx.getImageData(0, 0, lw, lh), d = id.data, n = lw * lh;
+  const inside = new Uint8Array(n);
+  for (let i = 0; i < n; i++) inside[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+  let core = inside; // erode twice so seeds are not the anti-aliased rim
+  for (let k = 0; k < 2; k++) {
+    const next = new Uint8Array(n);
+    for (let y = 1; y < lh - 1; y++) for (let x = 1; x < lw - 1; x++) {
+      const i = y * lw + x;
+      next[i] = core[i] && core[i - 1] && core[i + 1] && core[i - lw] && core[i + lw] ? 1 : 0;
+    }
+    core = next;
+  }
+  const done = new Uint8Array(n), queue = new Int32Array(n);
+  let qh = 0, qt = 0;
+  for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+    const i = y * lw + x;
+    if (!core[i]) continue;
+    const edge = x === 0 || y === 0 || x === lw - 1 || y === lh - 1 || !core[i - 1] || !core[i + 1] || !core[i - lw] || !core[i + lw];
+    if (edge) { done[i] = 1; queue[qt++] = i; }
+  }
+  if (qt === 0) { const p = padOpaque(keyed); const big = canvas(tw, th); big.getContext('2d')!.drawImage(p, 0, 0, tw, th); return big; }
+  while (qh < qt) {
+    const i = queue[qh++], x = i % lw, y = (i / lw) | 0;
+    const nb = [x > 0 ? i - 1 : -1, x < lw - 1 ? i + 1 : -1, y > 0 ? i - lw : -1, y < lh - 1 ? i + lw : -1];
+    for (const j of nb) {
+      if (j < 0 || done[j] || !inside[j]) continue;
+      done[j] = 1;
+      d[j * 4] = d[i * 4]; d[j * 4 + 1] = d[i * 4 + 1]; d[j * 4 + 2] = d[i * 4 + 2]; d[j * 4 + 3] = 255;
+      queue[qt++] = j;
     }
   }
-  if (maxX < 0) return { x: 0, y: 0, w: img.width, h: img.height };
-  return { x: minX / scale, y: minY / scale, w: (maxX - minX + 1) / scale, h: (maxY - minY + 1) / scale };
+  for (let i = 0; i < n; i++) if (!done[i]) d[i * 4 + 3] = 0;
+  sx.putImageData(id, 0, 0);
+  // Smooth the streaks of the nearest-edge fill: shrink a lot, then enlarge (soft gradients).
+  const padded = padOpaque(small);
+  const tiny = canvas(32, Math.max(4, Math.round((32 * lh) / lw)));
+  const tx = ctx2d(tiny); tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high';
+  tx.drawImage(padded, 0, 0, tiny.width, tiny.height);
+  // Enlarge in two steps so the result is a smooth gradient instead of visible blocks.
+  const mid = canvas(128, Math.max(8, Math.round((128 * lh) / lw))), mx = ctx2d(mid);
+  mx.imageSmoothingEnabled = true; mx.imageSmoothingQuality = 'high';
+  mx.drawImage(tiny, 0, 0, mid.width, mid.height);
+  const big = canvas(tw, th), bx = ctx2d(big);
+  bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high';
+  bx.drawImage(mid, 0, 0, tw, th);
+  return big;
 }
 
-/** Atlas: left half = the character as drawn, right half = a heavy blur of it (used for the back). */
-function buildAtlas(img: ImageBitmap, r: Rect, tile: number): HTMLCanvasElement {
-  const aspect = r.w / r.h;
-  const tw = Math.max(16, Math.round(aspect >= 1 ? tile : tile * aspect));
-  const th = Math.max(16, Math.round(aspect >= 1 ? tile / aspect : tile));
-  const atlas = document.createElement('canvas');
-  atlas.width = tw * 2; atlas.height = th;
-  const ctx = atlas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, tw, th);
-  // Blur by shrinking and enlarging again (works in every browser, unlike ctx.filter on iOS Safari).
-  const small = document.createElement('canvas');
-  small.width = Math.max(4, Math.round(tw / 24)); small.height = Math.max(4, Math.round(th / 24));
-  const sctx = small.getContext('2d')!;
-  sctx.imageSmoothingEnabled = true;
-  sctx.drawImage(atlas, 0, 0, tw, th, 0, 0, small.width, small.height);
-  ctx.drawImage(small, 0, 0, small.width, small.height, tw, 0, tw, th);
-  return atlas;
+/** Binary silhouette of the picture on a small grid. */
+function imageMask(keyed: HTMLCanvasElement, gw: number, gh: number): Uint8Array {
+  const c = canvas(gw, gh), x = ctx2d(c);
+  x.drawImage(keyed, 0, 0, gw, gh);
+  const d = x.getImageData(0, 0, gw, gh).data, m = new Uint8Array(gw * gh);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 100 ? 1 : 0;
+  return m;
 }
 
-export async function projectImageOntoModel(glb: Blob, image: Blob, opts: ProjectOptions = {}): Promise<Blob> {
-  const fromBack = !!opts.fromBack;
+function iou(a: Uint8Array, b: Uint8Array, gw: number, gh: number, mirror: boolean): number {
+  let inter = 0, uni = 0;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const va = a[y * gw + x], vb = b[y * gw + (mirror ? gw - 1 - x : x)];
+    if (va && vb) inter++;
+    if (va || vb) uni++;
+  }
+  return uni ? inter / uni : 0;
+}
+
+export async function projectImageOntoModel(glb: Blob, image: Blob, opts: ProjectOptions = {}): Promise<ProjectResult> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.parseAsync(await glb.arrayBuffer(), '');
@@ -73,27 +160,67 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const box = new THREE.Box3().setFromObject(scene);
   if (box.isEmpty()) throw new Error('Model tidak berisi geometri.');
   const size = box.getSize(new THREE.Vector3());
-
-  const bitmap = await createImageBitmap(image);
-  const rect = foregroundRect(bitmap);
-  const atlas = buildAtlas(bitmap, rect, opts.tileSize ?? 1024);
-  bitmap.close?.();
-
-  const texture = new THREE.CanvasTexture(atlas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.name = 'vnxy_projected';
-  const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, metalness: 0, name: 'VNXY_Projected' });
-
-  const inset = (t: number) => 0.01 + THREE.MathUtils.clamp(t, 0, 1) * 0.98; // keep samples inside the character
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), n = new THREE.Vector3();
   const meshes: THREE.Mesh[] = [];
   scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
 
+  // Picture: crop to the character, key out the background.
+  const bitmap = await createImageBitmap(image);
+  const { bg, rect } = analyse(bitmap);
+  const tile = opts.tileSize ?? 1024;
+  const aspect = rect.w / rect.h;
+  const tw = Math.max(16, Math.round(aspect >= 1 ? tile : tile * aspect));
+  const th = Math.max(16, Math.round(aspect >= 1 ? tile / aspect : tile));
+  const keyed = keyedTile(bitmap, rect, bg, tw, th);
+  bitmap.close?.();
+
+  // Mesh silhouette seen from +Z, compared with the picture and its mirror to find the front side.
+  const gw = 96, gh = Math.max(8, Math.min(256, Math.round((96 * size.y) / (size.x || 1))));
+  const meshMask = new Uint8Array(gw * gh);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const toGrid = (p: THREE.Vector3) => [((p.x - box.min.x) / (size.x || 1)) * gw, (1 - (p.y - box.min.y) / (size.y || 1)) * gh];
+  for (const mesh of meshes) {
+    const geo = mesh.geometry as THREE.BufferGeometry, pos = geo.getAttribute('position'), idx = geo.index;
+    const tri = idx ? idx.count / 3 : pos.count / 3;
+    for (let t = 0; t < tri; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+      const [ax, ay] = toGrid(a), [bx, by] = toGrid(b), [cx, cy] = toGrid(c);
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(gw - 1, Math.ceil(Math.max(ax, bx, cx)));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(gh - 1, Math.ceil(Math.max(ay, by, cy)));
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(den) < 1e-9) continue;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5, py = y + 0.5;
+        const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den;
+        const l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den;
+        if (l1 >= -0.01 && l2 >= -0.01 && 1 - l1 - l2 >= -0.01) meshMask[y * gw + x] = 1;
+      }
+    }
+  }
+  const picMask = imageMask(keyed, gw, gh);
+  const matchFront = iou(meshMask, picMask, gw, gh, false);
+  const matchBack = iou(meshMask, picMask, gw, gh, true);
+  const fromBack = opts.fromBack === undefined || opts.fromBack === 'auto' ? matchBack > matchFront + 0.01 : opts.fromBack;
+
+  // Atlas: left half = picture (edges padded), right half = nearest-edge colours for the back.
+  const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
+  ax2.drawImage(padOpaque(keyed), 0, 0);
+  ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
+  const texture = new THREE.CanvasTexture(atlas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.name = 'vnxy_projected';
+  const material = new THREE.MeshStandardMaterial({
+    map: texture, roughness: 0.9, metalness: 0,
+    emissive: new THREE.Color(0xffffff), emissiveMap: texture, emissiveIntensity: 0.35, // keeps picture colours readable
+    name: 'VNXY_Projected',
+  });
+
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), n = new THREE.Vector3();
   for (const mesh of meshes) {
     let geo = mesh.geometry as THREE.BufferGeometry;
     if (geo.index) geo = geo.toNonIndexed();
-    // Each triangle gets its own vertices, so it can use either the front or the back half of the atlas.
     const pos = geo.getAttribute('position');
     const uv = new Float32Array(pos.count * 2);
     const world = (i: number, out: THREE.Vector3) => out.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
@@ -106,13 +233,12 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
         const v = (p.y - box.min.y) / (size.y || 1);
-        uv[(i + k) * 2] = half + inset(u) * 0.5;
-        uv[(i + k) * 2 + 1] = inset(v);
+        uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
+        uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
     }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     if (!geo.getAttribute('normal')) geo.computeVertexNormals();
-    // Re-share identical vertices (only the front/back seam stays split) to keep the file small.
     const merged = mergeVertices(geo, 1e-5);
     if (merged !== geo) geo.dispose();
     geo = merged;
@@ -125,5 +251,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' });
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack };
 }

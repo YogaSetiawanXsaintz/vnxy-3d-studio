@@ -9,7 +9,7 @@ import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } 
  * `image` = legacy field (old versions saved a temporary blob: URL here, which breaks after reload).
  * `stored` = true when the original image file is saved in IndexedDB (see lib/imageStore.ts).
  */
-type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean };
+type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean; colorBack?: boolean };
 
 const DB = 'vnxy-3d-studio-projects';
 function loadProjects(): Project[] {
@@ -44,7 +44,7 @@ export default function App() {
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [generating, setGenerating] = useState(false);
   const [genStatus, setGenStatus] = useState('');
-  const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean } | null>(null);
+  const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean; colorBack?: boolean } | null>(null);
   const [coloring, setColoring] = useState(false);
   const rawModels = useRef<Record<string, Blob>>({});
   const refImages = useRef<Record<string, Blob>>({});
@@ -101,12 +101,12 @@ export default function App() {
       : 'Gambar tidak dapat disimpan permanen di browser ini, jadi hanya tersedia sampai halaman ditutup. Ini belum merupakan model 3D.');
   };
 
-  const showModel = (projectId: string, glb: Blob, name: string, textured = false) => {
+  const showModel = (projectId: string, glb: Blob, name: string, textured = false, colorBack?: boolean) => {
     if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
     const url = URL.createObjectURL(glb);
     lastModelUrl.current = url;
     setModelInfo(null);
-    setAiModel({ projectId, url, name, textured });
+    setAiModel({ projectId, url, name, textured, colorBack });
     setViewerSource({ kind: 'url', url, name });
   };
 
@@ -152,7 +152,15 @@ export default function App() {
 
   const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
-  const colorize = async (fromBack: boolean) => {
+  const colorNotice = (mode: boolean | 'auto', res: { fromBack: boolean; matchFront: number; matchBack: number }) => {
+    const side = res.fromBack ? 'sisi -Z model' : 'sisi +Z model';
+    const how = mode === 'auto'
+      ? `Arah depan dideteksi otomatis dari siluet (cocok ${Math.round(Math.max(res.matchFront, res.matchBack) * 100)}%): gambar ditempel di ${side}.`
+      : `Arah dibalik manual: gambar ditempel di ${side}.`;
+    return `${how} Belakang diberi warna tepi terdekat (mis. rambut). Jika wajah masih tampak di belakang, tekan "Balik arah warna".`;
+  };
+
+  const colorize = async (fromBack: boolean | 'auto') => {
     if (!aiModel || coloring) return;
     const id = aiModel.projectId;
     const project = projects.find((p) => p.id === id);
@@ -164,13 +172,13 @@ export default function App() {
       if (!raw) throw new Error('model asli tidak ditemukan di browser ini');
       if (!img) throw new Error('gambar referensi tidak ditemukan di browser ini');
       rawModels.current[id] = raw;
-      const colored = await projectImageOntoModel(raw, img, { fromBack });
+      const res = await projectImageOntoModel(raw, img, { fromBack });
       let saved = true;
-      try { await putTextured(id, colored); } catch { saved = false; }
-      if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasTexture: true } : p)));
+      try { await putTextured(id, res.blob); } catch { saved = false; }
+      if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasTexture: true, colorBack: res.fromBack } : p)));
       keepNotice.current = true;
-      showModel(id, colored, baseName(project?.name || 'model') + '-3d-warna.glb', true);
-      setNotice(`Warna dari gambar ditempel ke model${fromBack ? ' (arah dibalik)' : ''}. Tampak depan mengikuti gambar; belakang dan samping hanya perkiraan warna. Jika gambar tampak di sisi belakang, tekan "Balik arah warna".`);
+      showModel(id, res.blob, baseName(project?.name || 'model') + '-3d-warna.glb', true, res.fromBack);
+      setNotice(colorNotice(fromBack, res));
     } catch (e) {
       setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
     } finally {
@@ -193,10 +201,10 @@ export default function App() {
         ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses warna…</span>
         : aiModel.textured
           ? <>
-            <button className="import-glb" onClick={() => colorize(true)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
+            <button className="import-glb" onClick={() => colorize(!aiModel.colorBack)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
             <button className="import-glb" onClick={showRaw}><CircleSlash size={15} /> Tanpa warna</button>
           </>
-          : <button className="import-glb" onClick={() => colorize(false)}><Palette size={15} /> Warnai dari gambar</button>}
+          : <button className="import-glb" onClick={() => colorize('auto')}><Palette size={15} /> Warnai dari gambar</button>}
     </div>
   );
 
@@ -206,7 +214,7 @@ export default function App() {
     if (p.hasModel) {
       try {
         const colored = p.hasTexture ? await getTextured(p.id) : undefined;
-        if (colored) { showModel(p.id, colored, baseName(p.name) + '-3d-warna.glb', true); setNotice(`Model 3D berwarna "${p.name}" dimuat dari penyimpanan browser.`); return; }
+        if (colored) { showModel(p.id, colored, baseName(p.name) + '-3d-warna.glb', true, p.colorBack); setNotice(`Model 3D berwarna "${p.name}" dimuat dari penyimpanan browser.`); return; }
         const glb = await getModel(p.id);
         if (glb) { rawModels.current[p.id] = glb; showModel(p.id, glb, baseName(p.name) + '-3d.glb'); setNotice(`Model 3D "${p.name}" dimuat dari penyimpanan browser.`); return; }
       } catch { /* fall through */ }
@@ -246,21 +254,22 @@ export default function App() {
     setColoring(true);
     setNotice('Menempelkan warna dari gambar ke model hasil import…');
     try {
-      const colored = await projectImageOntoModel(glb, img);
+      const res = await projectImageOntoModel(glb, img, { fromBack: 'auto' });
+      const colored = res.blob;
       const id = crypto.randomUUID();
       let stored = true;
       try { await putImage(id, img); await putModel(id, glb); await putTextured(id, colored); } catch { stored = false; }
       rawModels.current[id] = glb;
       refImages.current[id] = img;
       const imgUrl = URL.createObjectURL(img);
-      const project: Project = { id, name: img.name, image: stored ? '' : imgUrl, created: new Date().toLocaleDateString('id-ID'), stored, hasModel: stored, hasTexture: stored };
+      const project: Project = { id, name: img.name, image: stored ? '' : imgUrl, created: new Date().toLocaleDateString('id-ID'), stored, hasModel: stored, hasTexture: stored, colorBack: res.fromBack };
       setImageUrls((v) => ({ ...v, [id]: imgUrl }));
       setProjects((v) => [project, ...v]);
       setSelected(project);
       importedFile.current = null;
       keepNotice.current = true;
-      showModel(id, colored, baseName(img.name) + '-3d-warna.glb', true);
-      setNotice(`Model hasil import diwarnai dari "${img.name}"${stored ? ' dan disimpan ke My Characters' : ' (gagal disimpan permanen — unduh file GLB-nya)'}. Tampak depan mengikuti gambar; belakang dan samping hanya perkiraan. Jika gambar tampak di sisi belakang, tekan "Balik arah warna".`);
+      showModel(id, colored, baseName(img.name) + '-3d-warna.glb', true, res.fromBack);
+      setNotice(`Diwarnai dari "${img.name}"${stored ? ' dan disimpan ke My Characters' : ' (gagal disimpan permanen — unduh file GLB-nya)'}. ` + colorNotice('auto', res));
     } catch (e) {
       setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
     } finally {
@@ -283,7 +292,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.4</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.5</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 

@@ -116,7 +116,7 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.domElement.className = 'viewer-canvas';
     el.prepend(renderer.domElement);
 
