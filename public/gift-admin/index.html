@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Panel Gift · Your Friends</title>
+<!--
+  Panel pembuat gift online untuk aplikasi Your Friends.
+  Halaman ini TIDAK menyimpan rahasia apa pun: kunci publik Supabase di bawah memang boleh dilihat siapa saja.
+  Semua perlindungan ada di server (fungsi gift_admin_* di Supabase):
+  - kunci pembuat dicek dengan bcrypt, 5 salah / 15 menit per alamat internet → dikunci,
+  - setiap tindakan butuh token sesi (12 jam) yang hanya diberikan setelah kunci benar,
+  - file hanya bisa diunggah ke folder acak bertiket 30 menit yang dibuat oleh sesi pembuat.
+  Mesin 3D di lib/ adalah salinan dari android-floating-character (app/src/main/assets/cat3d/lib).
+-->
+<style>
+:root{--bg:#060A1A;--card:#0D1530;--line:#1E3A6E;--text:#E8F1FF;--muted:#7F93B8;--acc:#00E5FF;--on:#00222A;--ok:#39FF88;--warn:#FFC83D;--bad:#FF6B8A;--pur:#B266FF}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px}
+a{color:var(--acc)}
+.wrap{max-width:560px;margin:0 auto;padding:12px 12px 60px}
+.top{display:flex;align-items:center;gap:8px;padding:6px 2px 10px}
+.top b{font-size:16px;flex:1}
+.pill{font-size:11px;border-radius:8px;padding:2px 8px;background:#2B1752;color:#d9b8ff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin:10px 0}
+.btn{border:0;border-radius:12px;padding:11px 14px;font-weight:800;background:var(--acc);color:var(--on);cursor:pointer;font-size:14px}
+.btn:disabled{opacity:.5}
+.btn2{border:1px solid #3E5A9E;border-radius:11px;padding:8px 12px;background:#13204A;color:var(--text);cursor:pointer;font-size:13px}
+.btn2.bad{border-color:#7a2a3e;color:var(--bad)}
+.full{width:100%}
+input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;font-size:14px;font-family:inherit;margin-top:4px}
+label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
+.hint{font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45}
+.tabs{display:flex;gap:6px;margin:4px 0}
+.tabs button{flex:1;border:0;border-radius:11px;padding:9px 0;background:var(--card);color:var(--muted);font-size:13px;cursor:pointer}
+.tabs button.on{background:var(--acc);color:var(--on);font-weight:800}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+.row:last-child{border:0}
+.thumb{width:54px;height:54px;border-radius:12px;background:#13204A;object-fit:contain;flex:none}
+.grow{flex:1;min-width:0}
+.small{font-size:11.5px;color:var(--muted)}
+.msg{min-height:20px;font-size:13px;margin-top:8px}
+.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+#stage{height:330px;border-radius:14px;overflow:hidden;background:#0D1530;position:relative;touch-action:none}
+#stage .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:20px;pointer-events:none}
+.fxrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fxrow button{border:1px solid #3E5A9E;background:#13204A;color:var(--text);border-radius:16px;padding:6px 10px;font-size:12px;cursor:pointer}
+.chk{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chk label{margin:0;display:flex;align-items:center;gap:5px;background:#13204A;border-radius:10px;padding:6px 9px;color:var(--text);font-size:12.5px}
+.chk input{width:auto;margin:0}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:3px;margin-top:6px}
+.seg button{flex:1;border:0;background:transparent;color:var(--muted);padding:8px 4px;border-radius:9px;font-size:12.5px;cursor:pointer}
+.seg button.on{background:#1E3A6E;color:var(--text);font-weight:700}
+.sl{display:grid;grid-template-columns:120px 1fr 44px;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
+.sl input{margin:0;padding:0}
+.hide{display:none!important}
+.lock{text-align:center;padding:26px 12px}
+.lock .big{font-size:44px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+
+  <!-- ===== Masuk ===== -->
+  <div id="login" class="card lock">
+    <div class="big">🔐</div>
+    <b style="font-size:16px">Khusus pembuat aplikasi</b>
+    <div class="hint" style="margin:6px 0 14px">Masukkan <b>Kunci Pembuat</b>. Kunci dicek oleh server, bukan oleh halaman ini.</div>
+    <input id="pass" type="password" placeholder="Kunci pembuat" autocomplete="current-password">
+    <button id="go" class="btn full" style="margin-top:10px">Masuk</button>
+    <div id="lmsg" class="msg"></div>
+    <div class="hint">5 kali salah dari satu jaringan → dikunci 15 menit.</div>
+  </div>
+
+  <!-- ===== Panel ===== -->
+  <div id="panel" class="hide">
+    <div class="tabs"><button data-t="list" class="on">🎁 Gift</button><button data-t="add">➕ Tambah</button><button data-t="log">📊 Riwayat</button><button data-t="key">🔑 Kunci</button></div>
+
+    <div id="t-list">
+      <div class="card"><div id="glist" class="small">Memuat…</div></div>
+      <div class="hint">Gift aktif langsung bisa dibuka di semua HP yang memakai aplikasi versi gift online — tanpa update APK.</div>
+    </div>
+
+    <div id="t-add" class="hide">
+      <div class="card">
+        <b id="ftitle">Gift baru</b>
+        <label>1 · Model 3D</label>
+        <div class="seg" id="srcSeg"><button data-s="mine" class="on">Dari My Characters</button><button data-s="file">Unggah GLB</button></div>
+        <div id="srcMine"><select id="mine"></select><div class="hint" id="mineHint"></div></div>
+        <div id="srcFile" class="hide"><input id="glb" type="file" accept=".glb,model/gltf-binary"><div class="hint">File .glb maks 30 MB (hasil VNXY 3D Studio, Hunyuan, dll).</div></div>
+        <div id="keepModel" class="hint hide">Model lama tetap dipakai. Pilih model lain di atas untuk menggantinya.</div>
+        <label>Tekstur terpisah (opsional, untuk GLB tanpa warna)</label>
+        <input id="tex" type="file" accept="image/jpeg,image/png,image/webp">
+
+        <label>2 · Cara bergerak</label>
+        <div class="seg" id="engSeg"><button data-e="whole" class="on">Badan utuh (semua model)</button><button data-e="parted">Dipotong: kepala, lengan, kaki</button></div>
+        <div class="hint" id="engHint">Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.</div>
+        <div id="cuts" class="hide">
+          <div class="hint">Atur garis potong sampai warnanya pas: <span style="color:#ff5c8a">kepala</span>, <span style="color:#4da3ff">badan</span>, <span style="color:#ffc83d">lengan kiri</span>, <span style="color:#39d98a">lengan kanan</span>, <span style="color:#b266ff">kaki</span>.</div>
+          <div class="sl">Bawah kepala<input type="range" min="0.1" max="0.7" step="0.005" data-p="headBottom"><span></span></div>
+          <div class="sl">Atas kaki<input type="range" min="0.4" max="0.95" step="0.005" data-p="legTop"><span></span></div>
+          <div class="sl">Lengan mulai<input type="range" min="0.1" max="0.8" step="0.005" data-p="arm.top"><span></span></div>
+          <div class="sl">Lengan sampai<input type="range" min="0.3" max="1" step="0.005" data-p="arm.mid"><span></span></div>
+          <div class="sl">Batas lengan kiri<input type="range" min="0.05" max="0.48" step="0.005" data-p="arm.l1"><span></span></div>
+          <div class="sl">Batas lengan kanan<input type="range" min="0.52" max="0.95" step="0.005" data-p="arm.r1"><span></span></div>
+          <div class="chk"><label><input type="checkbox" id="showCuts" checked> Tampilkan warna potongan</label></div>
+        </div>
+
+        <label>3 · Pratinjau (geser untuk memutar)</label>
+        <div id="stage"><div class="st" id="stMsg">Pilih model dulu</div></div>
+        <div class="fxrow" id="fxPlay"></div>
+        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn2" id="flip">↻ Putar 180° (kalau model membelakangi)</button></div>
+
+        <label>Gerakan yang muncul di aplikasi</label>
+        <div class="chk" id="fxPick"></div>
+
+        <label>4 · Nama karakter</label><input id="cname" maxlength="24" placeholder="mis. Robot V2">
+        <label>Kalimat saat disentuh</label><input id="csound" maxlength="40" placeholder="mis. Bip bup! 🤖">
+
+        <label>5 · Judul gift</label><input id="gtitle" maxlength="40" placeholder="mis. Robot V2">
+        <label>Isi surat</label><textarea id="gletter" rows="2" maxlength="200" placeholder="Pesan yang muncul saat amplop terbuka"></textarea>
+        <label>Kode gift <span id="codeKeep" class="hide">(kosongkan = kode lama tetap)</span></label>
+        <input id="gcode" autocomplete="off" placeholder="min. 6 huruf, mis. robotv2" style="font-family:monospace">
+        <div class="hint">Kode dikirim ke server lalu disimpan sebagai sidik jari (hash). Setelah disimpan, kode tidak bisa dilihat lagi — hanya bisa diganti. Catat kodenya.</div>
+        <label>Batas HP (kosong = tanpa batas)</label><input id="gmax" type="number" min="1" placeholder="mis. 10">
+        <label>Berlaku sampai (kosong = selamanya)</label><input id="gexp" type="date">
+        <div class="chk"><label><input type="checkbox" id="gactive" checked> Aktif (bisa dibuka)</label></div>
+
+        <button id="save" class="btn full" style="margin-top:14px">Simpan & aktifkan</button>
+        <button id="cancelEdit" class="btn2 full hide" style="margin-top:8px">Batal edit</button>
+        <div id="smsg" class="msg"></div>
+      </div>
+    </div>
+
+    <div id="t-log" class="hide"><div class="card" id="logBox">Memuat…</div></div>
+
+    <div id="t-key" class="hide">
+      <div class="card">
+        <b>Ganti Kunci Pembuat</b>
+        <div class="hint">Setelah diganti, semua sesi yang sedang masuk (di HP/komputer mana pun) otomatis keluar.</div>
+        <label>Kunci lama</label><input id="kold" type="password" autocomplete="current-password">
+        <label>Kunci baru (min. 10 karakter)</label><input id="knew" type="password" autocomplete="new-password">
+        <label>Ulangi kunci baru</label><input id="knew2" type="password" autocomplete="new-password">
+        <button id="kgo" class="btn full" style="margin-top:12px">Ganti kunci</button>
+        <div id="kmsg" class="msg"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="lib/OrbitControls.js"></script>
+<script src="lib/GLTFLoader.js"></script>
+<script src="lib/parted.js"></script>
+<script src="lib/yf3d.js"></script>
+<script>
+(function () {
+'use strict';
+var SB = 'https://tdsrusmpcdqaeoizaehd.supabase.co';
+var KEY = 'sb_publishable_FjI0Ed-dIdKo8CrbnepOgg_UD_jEQBP'; // kunci publik (aman dilihat): akses tetap diatur fungsi server
+var BUCKET = 'gift-assets';
+var $ = function (id) { return document.getElementById(id); };
+var tok = sessionStorage.getItem('yf_gift_tok') || '';
+var FX_WHOLE = ['Walk', 'Run', 'Jump', 'Dance', 'Sound'];
+var FX_PARTED = ['Wave', 'Nod', 'Dance', 'Robo', 'Clap', 'Salute', 'Love', 'Fly', 'Shock', 'Sad', 'Sleep', 'Jump', 'Walk'];
+var LBL = YF3D.LABELS;
+LBL.Sound = 'Bersuara (lompat kecil)';
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function H() { return { apikey: KEY, Authorization: 'Bearer ' + KEY }; }
+function rpc(fn, body) {
+  var h = H(); h['Content-Type'] = 'application/json';
+  return fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: h, body: JSON.stringify(body) })
+    .then(function (r) { return r.json().catch(function () { return { error: 'http_' + r.status }; }); })
+    .catch(function () { return { error: 'network' }; })
+    .then(function (j) { if (j && j.error === 'auth') { signOut('Sesi habis, silakan masuk lagi.'); } return j || { error: 'empty' }; });
+}
+function upload(folder, name, blob, type) {
+  var h = H(); h['Content-Type'] = type || blob.type || 'application/octet-stream'; h['x-upsert'] = 'false';
+  return fetch(SB + '/storage/v1/object/' + BUCKET + '/' + folder + '/' + name, { method: 'POST', headers: h, body: blob })
+    .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error('Unggah ' + name + ' gagal (' + r.status + ') ' + t.slice(0, 120)); }); });
+}
+function removeFiles(folder, names) {
+  if (!names.length) return Promise.resolve();
+  var h = H(); h['Content-Type'] = 'application/json';
+  return fetch(SB + '/storage/v1/object/' + BUCKET, { method: 'DELETE', headers: h,
+    body: JSON.stringify({ prefixes: names.map(function (n) { return folder + '/' + n; }) }) }).catch(function () {});
+}
+function pub(folder, name) { return SB + '/storage/v1/object/public/' + BUCKET + '/' + folder + '/' + name; }
+function rnd(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+function say(el, text, kind) { el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); }
+
+// ---------- Masuk / keluar ----------
+function signOut(msg) {
+  if (tok) rpc('gift_admin_logout', { p_token: tok });
+  tok = ''; sessionStorage.removeItem('yf_gift_tok');
+  $('panel').classList.add('hide'); $('login').classList.remove('hide');
+  $('who').classList.add('hide'); $('logout').classList.add('hide');
+  say($('lmsg'), msg || '', msg ? 'bad' : '');
+}
+function signedIn() {
+  $('login').classList.add('hide'); $('panel').classList.remove('hide');
+  $('who').classList.remove('hide'); $('logout').classList.remove('hide');
+  showTab('list');
+}
+$('go').onclick = function () {
+  var p = $('pass').value; if (!p) return;
+  $('go').disabled = true; say($('lmsg'), 'Memeriksa ke server…');
+  rpc('gift_admin_login', { p_pass: p }).then(function (j) {
+    $('go').disabled = false; $('pass').value = '';
+    if (j.token) { tok = j.token; sessionStorage.setItem('yf_gift_tok', tok); say($('lmsg'), ''); signedIn(); }
+    else say($('lmsg'), j.error === 'locked' ? 'Terlalu banyak percobaan. Dikunci 15 menit.' : j.error === 'wrong' ? 'Kunci salah.' : 'Tidak bisa terhubung ke server (' + j.error + ').', 'bad');
+  });
+};
+$('pass').onkeydown = function (e) { if (e.key === 'Enter') $('go').click(); };
+$('logout').onclick = function () { signOut(); };
+
+// ---------- Tab ----------
+var tabBtns = document.querySelectorAll('.tabs button');
+function showTab(t) {
+  for (var i = 0; i < tabBtns.length; i++) tabBtns[i].classList.toggle('on', tabBtns[i].getAttribute('data-t') === t);
+  ['list', 'add', 'log', 'key'].forEach(function (k) { $('t-' + k).classList.toggle('hide', k !== t); });
+  if (t === 'list') loadList();
+  if (t === 'log') loadLog();
+  if (t === 'add') { if (!F.editId && !F.modelUrl) resetForm(); refreshMine(); setTimeout(rebuild, 50); }
+  if (t !== 'add' && yf) { yf.destroy(); yf = null; $('stMsg').classList.remove('hide'); }
+}
+for (var i = 0; i < tabBtns.length; i++) tabBtns[i].onclick = function () { showTab(this.getAttribute('data-t')); };
+
+// ---------- Daftar gift ----------
+var GIFTS = [];
+function loadList() {
+  $('glist').textContent = 'Memuat…';
+  rpc('gift_admin_list', { p_token: tok }).then(function (j) {
+    if (!j.gifts) { $('glist').textContent = 'Gagal memuat (' + j.error + ')'; return; }
+    GIFTS = j.gifts;
+    if (!GIFTS.length) { $('glist').innerHTML = 'Belum ada gift online. Buka tab <b>➕ Tambah</b>.'; return; }
+    $('glist').innerHTML = '';
+    GIFTS.forEach(function (g) {
+      var c = g.chars[0] || {}, r = document.createElement('div'); r.className = 'row';
+      var exp = g.expires_at ? ' · s/d ' + new Date(g.expires_at).toLocaleDateString('id-ID') : '';
+      r.innerHTML = (c.thumb ? '<img class="thumb" src="' + esc(pub(g.folder, c.thumb)) + '">' : '<div class="thumb"></div>') +
+        '<div class="grow"><b>' + esc(g.title) + '</b> <span class="pill" style="background:' + (g.active ? '#0E3320;color:#39FF88' : '#3A3018;color:#FFC83D') + '">' + (g.active ? 'aktif' : 'mati') + '</span>' +
+        '<div class="small">' + esc(c.name || '') + ' · dibuka ' + g.opens + (g.max_devices ? '/' + g.max_devices : '') + ' HP' + exp + ' · v' + g.version + '</div></div>';
+      var b = document.createElement('div'); b.style.cssText = 'display:flex;flex-direction:column;gap:5px';
+      var e = document.createElement('button'); e.className = 'btn2'; e.textContent = 'Edit'; e.onclick = function () { editGift(g); };
+      var t = document.createElement('button'); t.className = 'btn2'; t.textContent = g.active ? 'Matikan' : 'Aktifkan';
+      t.onclick = function () { t.disabled = true; saveMeta(g, { p_active: !g.active }).then(loadList); };
+      var d = document.createElement('button'); d.className = 'btn2 bad'; d.textContent = 'Hapus'; d.onclick = function () { delGift(g); };
+      b.appendChild(e); b.appendChild(t); b.appendChild(d); r.appendChild(b); $('glist').appendChild(r);
+    });
+  });
+}
+function saveMeta(g, over) {
+  var a = { p_token: tok, p_id: g.id, p_folder: g.folder, p_title: g.title, p_letter: g.letter, p_code: null, p_chars: g.chars,
+            p_active: g.active, p_max: g.max_devices, p_expires: g.expires_at };
+  Object.keys(over).forEach(function (k) { a[k] = over[k]; });
+  return rpc('gift_admin_save', a);
+}
+function delGift(g) {
+  if (!confirm('Hapus gift "' + g.title + '"? HP yang sudah membukanya tetap menyimpan karakternya, tapi kodenya tidak bisa dipakai lagi.')) return;
+  rpc('gift_admin_ticket', { p_token: tok, p_folder: g.folder }).then(function (t) {
+    var names = []; g.chars.forEach(function (c) { ['model', 'tex', 'thumb'].forEach(function (k) { if (c[k]) names.push(c[k]); }); });
+    return (t.folder ? removeFiles(g.folder, names) : Promise.resolve()).then(function () { return rpc('gift_admin_delete', { p_token: tok, p_id: g.id }); });
+  }).then(loadList);
+}
+
+// ---------- Riwayat ----------
+function loadLog() {
+  $('logBox').textContent = 'Memuat…';
+  rpc('gift_admin_log', { p_token: tok }).then(function (j) {
+    if (!j.opens) { $('logBox').textContent = 'Gagal memuat (' + j.error + ')'; return; }
+    var h = '<b>Keamanan 24 jam terakhir</b><div class="small" style="margin:6px 0 10px">❌ Kode gift salah: ' + j.fails_24h +
+      ' · 🚫 HP diblokir sekarang: ' + j.blocked_devices + ' · 🔐 Kunci pembuat salah: ' + j.admin_fails_24h + '</div><b>Gift dibuka</b>';
+    if (!j.opens.length) h += '<div class="small">Belum ada.</div>';
+    j.opens.forEach(function (o) { h += '<div class="row"><span>✅</span><div class="grow">HP …' + esc(o.device) + ' membuka <b>' + esc(o.title) + '</b><div class="small">' + new Date(o.at).toLocaleString('id-ID') + '</div></div></div>'; });
+    $('logBox').innerHTML = h;
+  });
+}
+
+// ---------- Ganti kunci ----------
+$('kgo').onclick = function () {
+  if ($('knew').value !== $('knew2').value) { say($('kmsg'), 'Kunci baru tidak sama.', 'bad'); return; }
+  rpc('gift_admin_set_pass', { p_token: tok, p_old: $('kold').value, p_new: $('knew').value }).then(function (j) {
+    if (j.ok) { ['kold', 'knew', 'knew2'].forEach(function (k) { $(k).value = ''; }); signOut('Kunci diganti. Masuk lagi dengan kunci baru.'); $('lmsg').className = 'msg ok'; }
+    else say($('kmsg'), j.error === 'wrong_old' ? 'Kunci lama salah.' : j.error === 'too_short' ? 'Kunci baru minimal 10 karakter.' : 'Gagal (' + j.error + ')', 'bad');
+  });
+};
+
+// ---------- Formulir gift ----------
+var DEF_PRESET = { headBottom: 0.33, legTop: 0.62, arm: { top: 0.36, mid: 0.62, l1: 0.28, r1: 0.72 } };
+var F = {}, yf = null, modelObjUrl = null, texObjUrl = null;
+function resetForm() {
+  F = { editId: null, folder: null, key: rnd(4), engine: 'whole', preset: JSON.parse(JSON.stringify(DEF_PRESET)), yaw: 0,
+        fx: FX_WHOLE.slice(), modelBlob: null, modelUrl: null, oldChar: null, texBlob: null, texUrl: null };
+  ['cname', 'csound', 'gtitle', 'gletter', 'gcode', 'gmax', 'gexp', 'glb', 'tex'].forEach(function (k) { $(k).value = ''; });
+  $('gactive').checked = true; $('ftitle').textContent = 'Gift baru'; $('codeKeep').classList.add('hide');
+  $('cancelEdit').classList.add('hide'); $('keepModel').classList.add('hide'); say($('smsg'), '');
+  setEngine('whole'); syncSliders();
+}
+function editGift(g) {
+  var c = g.chars[0] || {};
+  resetForm();
+  F.editId = g.id; F.folder = g.folder; F.key = c.key; F.engine = c.engine || 'whole'; F.yaw = +c.yaw || 0;
+  F.preset = c.preset ? JSON.parse(JSON.stringify(c.preset)) : JSON.parse(JSON.stringify(DEF_PRESET));
+  if (!F.preset.arm) F.preset.arm = JSON.parse(JSON.stringify(DEF_PRESET.arm));
+  F.fx = (c.fx || []).filter(function (k) { return k !== 'Idle'; }); F.oldChar = c;
+  F.modelUrl = pub(g.folder, c.model); F.texUrl = c.tex ? pub(g.folder, c.tex) : null;
+  $('cname').value = c.name || ''; $('csound').value = c.sound || ''; $('gtitle').value = g.title; $('gletter').value = g.letter;
+  $('gmax').value = g.max_devices || ''; $('gexp').value = g.expires_at ? g.expires_at.slice(0, 10) : ''; $('gactive').checked = g.active;
+  $('ftitle').textContent = 'Edit: ' + g.title; $('codeKeep').classList.remove('hide'); $('cancelEdit').classList.remove('hide');
+  $('keepModel').classList.remove('hide');
+  setEngine(F.engine, true); syncSliders();
+  showTab('add');
+}
+$('cancelEdit').onclick = function () { resetForm(); setModel(null); };
+
+// Sumber model
+var srcBtns = $('srcSeg').querySelectorAll('button');
+for (var s = 0; s < srcBtns.length; s++) srcBtns[s].onclick = function () {
+  var v = this.getAttribute('data-s');
+  for (var j = 0; j < srcBtns.length; j++) srcBtns[j].classList.toggle('on', srcBtns[j] === this);
+  $('srcMine').classList.toggle('hide', v !== 'mine'); $('srcFile').classList.toggle('hide', v !== 'file');
+};
+function setModel(blob) {
+  if (modelObjUrl) URL.revokeObjectURL(modelObjUrl);
+  modelObjUrl = blob ? URL.createObjectURL(blob) : null;
+  F.modelBlob = blob; F.modelUrl = modelObjUrl || (F.oldChar ? pub(F.folder, F.oldChar.model) : null);
+  $('keepModel').classList.toggle('hide', !!blob || !F.oldChar);
+  rebuild();
+}
+$('glb').onchange = function () {
+  var f = this.files[0]; if (!f) return;
+  if (f.size > 30 * 1024 * 1024) { alert('File lebih dari 30 MB.'); this.value = ''; return; }
+  if (!$('cname').value) $('cname').value = f.name.replace(/\.glb$/i, '').slice(0, 24);
+  setModel(f);
+};
+$('tex').onchange = function () {
+  var f = this.files[0]; if (texObjUrl) URL.revokeObjectURL(texObjUrl);
+  F.texBlob = f || null; texObjUrl = f ? URL.createObjectURL(f) : null; F.texUrl = texObjUrl || (F.oldChar && F.oldChar.tex ? pub(F.folder, F.oldChar.tex) : null);
+  rebuild();
+};
+
+// My Characters (proyek VNXY 3D Studio di browser ini)
+function idb(key) {
+  return new Promise(function (res) {
+    var rq = indexedDB.open('vnxy-3d-studio', 1);
+    rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains('images')) rq.result.createObjectStore('images'); };
+    rq.onerror = function () { res(null); };
+    rq.onsuccess = function () {
+      try { var g = rq.result.transaction('images', 'readonly').objectStore('images').get(key); g.onsuccess = function () { res(g.result || null); }; g.onerror = function () { res(null); }; }
+      catch (e) { res(null); }
+    };
+  });
+}
+var MINE = [];
+function refreshMine() {
+  try { MINE = JSON.parse(localStorage.getItem('vnxy-3d-studio-projects') || '[]').filter(function (p) { return p.hasModel; }); } catch (e) { MINE = []; }
+  var sel = $('mine'); sel.innerHTML = '<option value="">— pilih karakter —</option>';
+  MINE.forEach(function (p) { var o = document.createElement('option'); o.value = p.id; o.textContent = p.name + (p.hasTexture ? ' 🎨' : ''); sel.appendChild(o); });
+  $('mineHint').textContent = MINE.length ? 'Yang bertanda 🎨 sudah diwarnai. Diambil langsung dari browser ini.'
+    : 'Belum ada model di My Characters pada browser ini. Buat dulu di halaman utama VNXY 3D Studio, atau pakai Unggah GLB.';
+}
+$('mine').onchange = function () {
+  var p = MINE.filter(function (x) { return x.id === $('mine').value; })[0]; if (!p) return;
+  (p.hasTexture ? idb('tex:' + p.id) : Promise.resolve(null)).then(function (b) { return b || idb('model:' + p.id); }).then(function (b) {
+    if (!b) { alert('Model tidak ditemukan di browser ini.'); return; }
+    if (!$('cname').value) $('cname').value = (p.name || '').replace(/\.[a-z]+$/i, '').slice(0, 24);
+    setModel(b instanceof Blob ? b : new Blob([b], { type: 'model/gltf-binary' }));
+  });
+};
+
+// Mesin gerak
+var engBtns = $('engSeg').querySelectorAll('button');
+function setEngine(e, keepFx) {
+  F.engine = e;
+  for (var j = 0; j < engBtns.length; j++) engBtns[j].classList.toggle('on', engBtns[j].getAttribute('data-e') === e);
+  $('cuts').classList.toggle('hide', e !== 'parted');
+  $('engHint').textContent = e === 'parted'
+    ? 'Model dipotong jadi kepala, badan, 2 lengan, 2 kaki lalu digerakkan (melambai, hormat, terbang, joget robot…). Cocok untuk figur berdiri tegak dengan lengan agak terpisah dari badan.'
+    : 'Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.';
+  var all = e === 'parted' ? FX_PARTED : FX_WHOLE;
+  if (!keepFx) F.fx = all.slice();
+  F.fx = F.fx.filter(function (k) { return all.indexOf(k) >= 0; });
+  $('fxPick').innerHTML = '';
+  all.forEach(function (k) {
+    var l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = F.fx.indexOf(k) >= 0;
+    c.onchange = function () { F.fx = all.filter(function (x) { return x === k ? c.checked : F.fx.indexOf(x) >= 0; }); };
+    l.appendChild(c); l.appendChild(document.createTextNode(LBL[k] || k)); $('fxPick').appendChild(l);
+  });
+}
+for (var e2 = 0; e2 < engBtns.length; e2++) engBtns[e2].onclick = function () { setEngine(this.getAttribute('data-e')); rebuild(); };
+
+// Garis potong
+var sliders = document.querySelectorAll('#cuts input[type=range]');
+function getP(path) { return path.split('.').reduce(function (o, k) { return o && o[k]; }, F.preset); }
+function setP(path, v) { var ks = path.split('.'), o = F.preset; for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]] = o[ks[i]] || {}; o[ks[ks.length - 1]] = v; }
+function syncSliders() {
+  for (var i = 0; i < sliders.length; i++) {
+    var p = sliders[i].getAttribute('data-p'), v = getP(p);
+    if (v == null) v = +sliders[i].min; sliders[i].value = v; sliders[i].nextElementSibling.textContent = (+v).toFixed(2);
+  }
+}
+for (var q = 0; q < sliders.length; q++) sliders[q].oninput = function () {
+  setP(this.getAttribute('data-p'), +this.value); this.nextElementSibling.textContent = (+this.value).toFixed(2);
+  // kaki tidak boleh lebih tinggi dari kepala, lengan berhenti di atas kaki
+  F.preset.arm.bot = F.preset.arm.mid; F.preset.arm.l2 = F.preset.arm.l1; F.preset.arm.r2 = F.preset.arm.r1;
+  rebuild();
+};
+$('showCuts').onchange = rebuild;
+$('flip').onclick = function () { F.yaw = F.yaw ? 0 : Math.PI; rebuild(); };
+
+// Pratinjau memakai mesin yang sama persis dengan aplikasi (yf3d.js + parted.js)
+var rebuildT = null;
+function rebuild() {
+  clearTimeout(rebuildT);
+  rebuildT = setTimeout(function () {
+    if (yf) { yf.destroy(); yf = null; }
+    var st = $('stMsg');
+    if (!F.modelUrl || $('t-add').classList.contains('hide')) { st.textContent = 'Pilih model dulu'; st.classList.remove('hide'); return; }
+    st.textContent = 'Memuat model…'; st.classList.remove('hide');
+    window.YFParted.debugColors = F.engine === 'parted' && $('showCuts').checked;
+    var info = { name: $('cname').value || 'Pratinjau', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'].concat(F.fx), sound: '' };
+    if (F.texUrl) info.tex = F.texUrl;
+    if (F.engine === 'parted') { info.builtin = 'parted'; info.preset = F.preset; }
+    YF3D.ANIMALS.g_prev = info;
+    yf = YF3D.create({ el: $('stage'), animal: 'g_prev', orbit: true, background: 0x0D1530, margin: 1.2, preserve: true,
+      onError: function (m) { st.textContent = 'Model gagal dimuat: ' + m; st.classList.remove('hide'); },
+      onReady: function (api) {
+        st.classList.add('hide');
+        var fp = $('fxPlay'); fp.innerHTML = '';
+        ['Idle'].concat(F.engine === 'parted' ? FX_PARTED : FX_WHOLE).forEach(function (k) {
+          var b = document.createElement('button'); b.textContent = LBL[k] || k; b.onclick = function () { api.play(k); }; fp.appendChild(b);
+        });
+      } });
+  }, 350);
+}
+
+// Gambar kecil dari pratinjau (pose depan, tanpa warna potongan)
+function makeThumb() {
+  return new Promise(function (res) {
+    var box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;top:0;width:256px;height:256px';
+    document.body.appendChild(box);
+    window.YFParted.debugColors = false;
+    var info = { name: 't', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'] };
+    if (F.texUrl) info.tex = F.texUrl;
+    if (F.engine === 'parted') { info.builtin = 'parted'; info.preset = F.preset; }
+    YF3D.ANIMALS.g_thumb = info;
+    var y = YF3D.create({ el: box, animal: 'g_thumb', background: null, margin: 1.05, preserve: true,
+      onError: function () { y.destroy(); box.remove(); res(null); },
+      onReady: function () {
+        setTimeout(function () {
+          var c = box.querySelector('canvas');
+          c.toBlob(function (b) { y.destroy(); box.remove(); rebuild(); res(b); }, 'image/png');
+        }, 400);
+      } });
+  });
+}
+
+$('save').onclick = function () {
+  var msg = $('smsg'), name = $('cname').value.trim(), title = $('gtitle').value.trim() || name, code = $('gcode').value.trim();
+  if (!F.modelUrl) return say(msg, 'Pilih model 3D dulu.', 'bad');
+  if (!name) return say(msg, 'Isi nama karakter.', 'bad');
+  if (!F.editId && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
+  if (code && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
+  var btn = $('save'); btn.disabled = true;
+  var folder, ch = { key: F.key, name: name, sound: $('csound').value.trim() || 'Hai! 🎁', engine: F.engine, yaw: F.yaw,
+                     fx: ['Idle'].concat(F.fx) };
+  if (F.engine === 'parted') ch.preset = F.preset;
+  var old = F.oldChar || {}, uploads = [], v = rnd(3);
+  say(msg, 'Meminta tiket unggah ke server…');
+  rpc('gift_admin_ticket', { p_token: tok, p_folder: F.folder }).then(function (t) {
+    if (!t.folder) throw new Error('Tiket ditolak (' + t.error + ')');
+    folder = t.folder;
+    if (F.modelBlob) { ch.model = 'model-' + v + '.glb'; uploads.push([ch.model, F.modelBlob, 'model/gltf-binary']); } else ch.model = old.model;
+    if (F.texBlob) { var ext = (F.texBlob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'); ch.tex = 'tex-' + v + '.' + ext; uploads.push([ch.tex, F.texBlob, F.texBlob.type]); }
+    else if (old.tex && F.texUrl) ch.tex = old.tex;
+    say(msg, 'Membuat gambar kecil…');
+    return makeThumb();
+  }).then(function (thumb) {
+    if (thumb) { ch.thumb = 'thumb-' + v + '.png'; uploads.push([ch.thumb, thumb, 'image/png']); } else if (old.thumb) ch.thumb = old.thumb;
+    var i = 0;
+    function next() {
+      if (i >= uploads.length) return Promise.resolve();
+      var u = uploads[i++]; say(msg, 'Mengunggah ' + u[0] + ' (' + Math.round(u[1].size / 1024) + ' KB)…');
+      return upload(folder, u[0], u[1], u[2]).then(next);
+    }
+    return next();
+  }).then(function () {
+    say(msg, 'Menyimpan gift…');
+    var exp = $('gexp').value ? new Date($('gexp').value + 'T23:59:59').toISOString() : null;
+    return rpc('gift_admin_save', { p_token: tok, p_id: F.editId, p_folder: folder, p_title: title, p_letter: $('gletter').value.trim(),
+      p_code: code || null, p_chars: [ch], p_active: $('gactive').checked, p_max: $('gmax').value ? +$('gmax').value : null, p_expires: exp });
+  }).then(function (j) {
+    btn.disabled = false;
+    if (!j.ok) {
+      var m = { code_short: 'Kode minimal 6 huruf.', code_used: 'Kode itu sudah dipakai gift lain. Pilih kode lain.', chars: 'Data karakter tidak valid.', folder: 'Tiket unggah kedaluwarsa, coba simpan lagi.' }[j.error];
+      say(msg, m || 'Gagal menyimpan (' + j.error + ')', 'bad'); return;
+    }
+    // hapus file lama yang sudah diganti
+    var stale = []; ['model', 'tex', 'thumb'].forEach(function (k) { if (old[k] && old[k] !== ch[k]) stale.push(old[k]); });
+    removeFiles(folder, stale);
+    var wasEdit = !!F.editId;
+    resetForm(); setModel(null);
+    say(msg, wasEdit ? '✓ Tersimpan. HP yang sudah membuka gift ini akan mengunduh versi baru saat membuka aplikasi.'
+                     : '✓ Gift aktif! Siapa pun yang mengetik kodenya di menu Kode Gift langsung mendapat ' + name + ' — tanpa update APK.', 'ok');
+  }).catch(function (err) { btn.disabled = false; say(msg, String(err.message || err), 'bad'); });
+};
+
+// ---------- Mulai ----------
+resetForm();
+if (tok) rpc('gift_admin_list', { p_token: tok }).then(function (j) { if (j.gifts) signedIn(); });
+})();
+</script>
+</body>
+</html>

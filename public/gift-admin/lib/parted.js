@@ -1,0 +1,266 @@
+/*
+ * YFParted: menghidupkan model GLB tanpa tulang (hasil VNXY 3D Studio).
+ * Model dipotong otomatis menjadi kepala, badan, 2 lengan, 2 kaki (berdasarkan posisi
+ * pada gambar depan), tiap bagian diberi titik sendi, lalu digerakkan seperti robot.
+ * Tambahan: mata berkedip / senyum / sedih / kaget, lampu dada & antena, api roket.
+ *
+ * build(scene, texture, preset) -> { group, outfits, canMask, setOutfit, setMask, hasMask, emit, update }
+ * Aksi: idle wave nod walk dance jump love sleep clap salute shock sad fly robo
+ */
+(function (global) {
+  'use strict';
+  var T = global.THREE;
+
+  // Preset per model: batas potongan (koordinat gambar depan 0..1) & letak mata/lampu
+  var PRESETS = {
+    robot: {
+      headBottom: 0.452,
+      arm: function (nx, ny) {
+        if (ny <= 0.46) return 0;
+        if ((nx < 0.275 && ny < 0.70) || (nx < 0.215 && ny < 0.88)) return -1;
+        if ((nx > 0.73 && ny < 0.70) || (nx > 0.785 && ny < 0.88)) return 1;
+        return 0;
+      },
+      legTop: 0.705,
+      joints: { head: [0.5, 0.448], armL: [0.235, 0.52], armR: [0.765, 0.52], legL: [0.36, 0.70], legR: [0.64, 0.70], torso: [0.5, 0.7] },
+      eyes: [[0.388, 0.267], [0.649, 0.267]], eyeSize: [0.088, 0.078],
+      chest: [0.502, 0.542], antenna: [0.5, 0.03], feet: [[0.36, 1.0], [0.64, 1.0]]
+    }
+  };
+
+  /**
+   * Preset dari data (gift online): { headBottom, legTop, arm:{top,mid,bot,l1,l2,r1,r2}, joints?, eyes?, chest?, antenna?, feet? }
+   * Bagian yang tidak diisi dihitung otomatis dari batas potongan.
+   */
+  function fromData(d) {
+    d = d || {};
+    var hb = +d.headBottom || 0.33, lt = +d.legTop || 0.62, a = d.arm || {};
+    var A = { top: +a.top || hb + 0.03, mid: +a.mid || lt, bot: +a.bot || lt, l1: +a.l1 || 0.28, l2: +a.l2 || (+a.l1 || 0.28), r1: +a.r1 || 0.72, r2: +a.r2 || (+a.r1 || 0.72) };
+    return {
+      headBottom: hb, legTop: lt,
+      arm: function (nx, ny) {
+        if (ny <= A.top) return 0;
+        if ((nx < A.l1 && ny < A.mid) || (nx < A.l2 && ny < A.bot)) return -1;
+        if ((nx > A.r1 && ny < A.mid) || (nx > A.r2 && ny < A.bot)) return 1;
+        return 0;
+      },
+      joints: d.joints || { head: [0.5, hb], armL: [A.l1 - 0.03, A.top + 0.05], armR: [A.r1 + 0.03, A.top + 0.05],
+                            legL: [0.4, lt], legR: [0.6, lt], torso: [0.5, lt] },
+      eyes: d.eyes || [], eyeSize: d.eyeSize || [0.08, 0.07],
+      chest: d.chest || null, antenna: d.antenna || null, feet: d.feet || [[0.4, 1.0], [0.6, 1.0]]
+    };
+  }
+
+  function cTex(draw) {
+    var c = document.createElement('canvas'); c.width = c.height = 128;
+    draw(c.getContext('2d'));
+    return new T.CanvasTexture(c);
+  }
+  function glowSprite(col) {
+    return new T.Sprite(new T.SpriteMaterial({
+      map: cTex(function (g) {
+        var r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+        r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, col); r.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+      }), transparent: true, depthWrite: false, blending: T.AdditiveBlending
+    }));
+  }
+  function textSprite(txt) {
+    return new T.Sprite(new T.SpriteMaterial({
+      map: cTex(function (g) { g.font = '84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 64, 70); }),
+      transparent: true, depthWrite: false
+    }));
+  }
+  function eyeMat(draw) { return new T.MeshBasicMaterial({ map: cTex(function (g) { g.fillStyle = '#070a12'; g.fillRect(0, 0, 128, 128); if (draw) draw(g); }) }); }
+  function neon(g, w) { g.strokeStyle = '#5fd4ff'; g.lineWidth = w; g.lineCap = 'round'; g.shadowColor = '#3ab8ff'; g.shadowBlur = 14; }
+
+  /** Normal halus: titik di posisi yang sama (sambungan tekstur) dihitung bersama. */
+  function smoothNormals(geo) {
+    var pa = geo.attributes.position.array, ix = geo.index.array, n = pa.length / 3, key = new Map(), grp = new Int32Array(n), cnt = 0;
+    for (var i = 0; i < n; i++) {
+      var k = Math.round(pa[i * 3] * 1e4) + ',' + Math.round(pa[i * 3 + 1] * 1e4) + ',' + Math.round(pa[i * 3 + 2] * 1e4);
+      var g = key.get(k); if (g === undefined) { g = cnt++; key.set(k, g); } grp[i] = g;
+    }
+    var A = new Float32Array(cnt * 3), v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3(), cb = new T.Vector3(), ab = new T.Vector3();
+    for (var t = 0; t < ix.length; t += 3) {
+      var a = ix[t], b = ix[t + 1], c = ix[t + 2];
+      v1.fromArray(pa, a * 3); v2.fromArray(pa, b * 3); v3.fromArray(pa, c * 3);
+      cb.subVectors(v3, v2); ab.subVectors(v1, v2); cb.cross(ab);
+      for (var q = 0; q < 3; q++) { var gi = grp[ix[t + q]] * 3; A[gi] += cb.x; A[gi + 1] += cb.y; A[gi + 2] += cb.z; }
+    }
+    var N = new Float32Array(n * 3);
+    for (var j = 0; j < n; j++) {
+      var o = grp[j] * 3, x = A[o], y = A[o + 1], z = A[o + 2], l = Math.hypot(x, y, z) || 1;
+      N[j * 3] = x / l; N[j * 3 + 1] = y / l; N[j * 3 + 2] = z / l;
+    }
+    geo.setAttribute('normal', new T.BufferAttribute(N, 3));
+  }
+
+  // Gerakan yang dikirim untuk karakter lain dipetakan ke gerakan robot
+  var ALIAS = { run: 'walk', hug: 'love', shy: 'nod', rose: 'love', selfie: 'wave', thumb: 'nod', pout: 'sad', look: 'idle', trot: 'walk' };
+
+  function build(scene, texture, presetName) {
+    var C = typeof presetName === 'object' && presetName ? fromData(presetName) : (PRESETS[presetName] || PRESETS.robot);
+    var src = null;
+    scene.updateMatrixWorld(true);
+    scene.traverse(function (o) { if (o.isMesh && !src) src = o; });
+    var geo = src.geometry.clone(); geo.applyMatrix4(src.matrixWorld);
+    if (!geo.index) { var ii = new Uint32Array(geo.attributes.position.count); for (var q = 0; q < ii.length; q++) ii[q] = q; geo.setIndex(new T.BufferAttribute(ii, 1)); }
+    smoothNormals(geo);
+    // Tekstur terpisah (robot) / tekstur di dalam GLB / warna per titik (hasil "Warnai dari gambar")
+    var srcMat = [].concat(src.material)[0] || {};
+    var map = texture || srcMat.map || null, vcol = !map && !!geo.attributes.color;
+    var mat = new T.MeshStandardMaterial({ map: map, vertexColors: vcol, color: map || vcol ? 0xffffff : (srcMat.color ? srcMat.color.getHex() : 0xdddddd), roughness: 0.6, metalness: 0 });
+    geo.computeBoundingBox();
+    var mn = geo.boundingBox.min, mx = geo.boundingBox.max, Wd = mx.x - mn.x, Hd = mx.y - mn.y;
+    function P(nx, ny) { return new T.Vector3(mn.x + nx * Wd, mx.y - ny * Hd, 0); }
+
+    // ---- potong per bagian ----
+    var pos = geo.attributes.position.array, idx = geo.index.array;
+    var parts = { head: [], torso: [], armL: [], armR: [], legL: [], legR: [] };
+    for (var t = 0; t < idx.length; t += 3) {
+      var a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+      var nx = ((pos[a] + pos[b] + pos[c]) / 3 - mn.x) / Wd, ny = (mx.y - (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3) / Hd, p;
+      var arm = C.arm(nx, ny);
+      if (ny < C.headBottom) p = 'head';
+      else if (arm < 0) p = 'armL';
+      else if (arm > 0) p = 'armR';
+      else if (ny > C.legTop) p = nx < 0.5 ? 'legL' : 'legR';
+      else p = 'torso';
+      parts[p].push(idx[t], idx[t + 1], idx[t + 2]);
+    }
+    var JO = {};
+    Object.keys(C.joints).forEach(function (k) { JO[k] = P(C.joints[k][0], C.joints[k][1]); });
+    var root = new T.Group(), body = new T.Group(); root.add(body);
+    var G = {};
+    Object.keys(parts).forEach(function (k) {
+      var gg = new T.BufferGeometry();
+      ['position', 'uv', 'normal', 'color'].forEach(function (n) { if (geo.attributes[n]) gg.setAttribute(n, geo.attributes[n]); });
+      gg.setIndex(parts[k]);
+      // Mode periksa potongan (panel pembuat): tiap bagian diberi warna sendiri
+      var pm = global.YFParted && global.YFParted.debugColors ? new T.MeshLambertMaterial({ color: { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, armR: 0x39d98a, legL: 0xb266ff, legR: 0xff8a3d }[k] }) : mat;
+      var m = new T.Mesh(gg, pm); m.position.copy(JO[k]).negate();
+      var pv = new T.Group(); pv.position.copy(JO[k]); pv.add(m); body.add(pv); G[k] = pv;
+    });
+    // kepala & lengan ikut badan
+    ['head', 'armL', 'armR'].forEach(function (k) { body.remove(G[k]); G.torso.add(G[k]); G[k].position.sub(JO.torso); });
+
+    // ---- mata, lampu dada, antena, api roket ----
+    var full = new T.Mesh(geo, mat), rc = new T.Raycaster();
+    full.updateMatrixWorld();
+    function hit(nx, ny) {
+      var o = P(nx, ny); o.z = mx.z + 1; rc.set(o, new T.Vector3(0, 0, -1));
+      var h = rc.intersectObject(full, false)[0];
+      if (h) return h.point;
+      o.z = mx.z; return o;
+    }
+    var darkM = eyeMat(null);
+    var happyM = eyeMat(function (g) { neon(g, 16); g.beginPath(); g.arc(64, 92, 40, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); });
+    var sadM = eyeMat(function (g) {
+      neon(g, 14); g.beginPath(); g.arc(64, 40, 38, Math.PI * 0.2, Math.PI * 0.8); g.stroke();
+      g.fillStyle = '#7fdcff'; g.beginPath(); g.ellipse(86, 100, 8, 13, 0, 0, 7); g.fill();
+    });
+    var shockM = eyeMat(function (g) { neon(g, 12); g.beginPath(); g.arc(64, 64, 38, 0, 7); g.stroke(); g.fillStyle = '#bff0ff'; g.beginPath(); g.arc(64, 64, 10, 0, 7); g.fill(); });
+    var eyes = C.eyes.map(function (e) {
+      var pl = new T.Mesh(new T.PlaneGeometry(Wd * C.eyeSize[0], Hd * C.eyeSize[1]), darkM);
+      pl.position.copy(hit(e[0], e[1])).sub(JO.head); pl.position.z += 0.03;
+      G.head.add(pl); pl.visible = false; return pl;
+    });
+    var chest = glowSprite('rgba(80,190,255,.9)');
+    if (C.chest) { chest.position.copy(hit(C.chest[0], C.chest[1])).sub(JO.torso); chest.position.z += 0.02; G.torso.add(chest); }
+    var ant = glowSprite('rgba(255,170,80,.9)');
+    if (C.antenna) { var ap = P(C.antenna[0], C.antenna[1]); ap.z = (mn.z + mx.z) / 2; ant.position.copy(ap).sub(JO.head); G.head.add(ant); }
+    var flames = ['legL', 'legR'].map(function (k, i) {
+      var f = glowSprite('rgba(255,140,40,.95)'), fp = P(C.feet[i][0], C.feet[i][1]); fp.z = (mn.z + mx.z) / 2;
+      f.position.copy(fp).sub(JO[k]); f.visible = false; G[k].add(f); return f;
+    });
+
+    // ---- efek melayang (hati, not, zzz, ...) ----
+    var fx = [];
+    function emit(kind, n) {
+      var e = { heart: '💗', note: '♪', z: '💤', star: '✨', drop: '💧', clap: '👏' }[kind] || kind;
+      for (var i = 0; i < (n || 1); i++) {
+        var s = textSprite(e); s.position.set((Math.random() - 0.5) * Wd * 0.8, Hd * (0.75 + Math.random() * 0.2) + mn.y, (mn.z + mx.z) / 2 + 0.3);
+        s.scale.set(Wd * 0.18, Wd * 0.18, 1); s.userData = { t: 0, d: i * 0.12, vx: (Math.random() - 0.5) * 0.3 };
+        root.add(s); fx.push(s);
+      }
+    }
+
+    var blinkAt = 1.5, lastFx = 0;
+    function update(t, dt, act, at) {
+      var a = ALIAS[act] || act;
+      ['head', 'armL', 'armR', 'legL', 'legR', 'torso'].forEach(function (k) { G[k].rotation.set(0, 0, 0); });
+      body.position.set(0, 0, 0); body.rotation.set(0, 0, 0);
+      var br = Math.sin(t * 2.2); body.scale.set(1, 1 + br * 0.008, 1);
+      var eye = 'open';
+      G.armL.rotation.z = -0.05; G.armR.rotation.z = 0.05;
+      if (a === 'idle') { G.head.rotation.y = Math.sin(t * 0.8) * 0.35; G.head.rotation.z = Math.sin(t * 0.6) * 0.06; G.armL.rotation.x = Math.sin(t * 1.1) * 0.06; G.armR.rotation.x = -Math.sin(t * 1.1) * 0.06; }
+      if (a === 'wave') { G.armR.rotation.z = 2.0 + Math.sin(t * 9) * 0.32; G.armR.rotation.x = -0.3; G.head.rotation.z = 0.12; body.rotation.z = 0.05; eye = 'happy'; }
+      if (a === 'nod') { G.head.rotation.x = Math.abs(Math.sin(t * 7)) * 0.28; eye = 'happy'; }
+      if (a === 'walk') { var w = Math.sin(t * 7); G.legL.rotation.x = w * 0.55; G.legR.rotation.x = -w * 0.55; G.armL.rotation.x = -w * 0.5; G.armR.rotation.x = w * 0.5; body.position.y = Math.abs(Math.cos(t * 7)) * 0.04; }
+      if (a === 'dance') {
+        var d = Math.sin(t * 6); body.rotation.z = d * 0.12; body.position.y = Math.abs(d) * 0.06; G.head.rotation.z = -d * 0.2;
+        G.armL.rotation.z = -1.95 + Math.sin(t * 6) * 0.35; G.armR.rotation.z = 1.95 + Math.sin(t * 6 + 1) * 0.35; G.armL.rotation.x = G.armR.rotation.x = -0.25;
+        G.legL.rotation.z = Math.max(0, d) * 0.25; G.legR.rotation.z = Math.min(0, d) * 0.25; body.rotation.y = Math.sin(t * 2) * 0.3; eye = 'happy';
+        if (t - lastFx > 0.6) { lastFx = t; emit('note', 1); }
+      }
+      if (a === 'jump') {
+        var p = (at % 1.3) / 1.3, h = p < 0.15 ? -0.06 * (p / 0.15) : p < 0.75 ? Math.sin((p - 0.15) / 0.6 * Math.PI) * 0.6 : 0;
+        body.position.y = Math.max(h, -0.06);
+        if (h > 0.05) { G.armL.rotation.z = -1.9; G.armR.rotation.z = 1.9; G.legL.rotation.x = 0.3; G.legR.rotation.x = -0.2; eye = 'happy'; }
+      }
+      if (a === 'love') { G.armL.rotation.x = G.armR.rotation.x = -1.3; G.armL.rotation.z = 0.35; G.armR.rotation.z = -0.35; G.head.rotation.z = Math.sin(t * 3) * 0.12; body.rotation.x = 0.05; eye = 'happy'; if (t - lastFx > 0.7) { lastFx = t; emit('heart', 1); } }
+      if (a === 'sleep') { G.head.rotation.x = 0.35; G.head.rotation.z = 0.2; body.position.y = Math.sin(t * 1.3) * 0.01; G.armL.rotation.z = 0.05; G.armR.rotation.z = -0.05; eye = 'closed'; if (t - lastFx > 1.1) { lastFx = t; emit('z', 1); } }
+      if (a === 'clap') { var c2 = Math.abs(Math.sin(t * 9)); G.armL.rotation.x = G.armR.rotation.x = -1.3; G.armL.rotation.z = 0.45 - c2 * 0.35; G.armR.rotation.z = -0.45 + c2 * 0.35; body.position.y = c2 * 0.015; eye = 'happy'; if (t - lastFx > 0.5) { lastFx = t; emit('clap', 1); } }
+      if (a === 'salute') { var up = Math.min(1, at / 0.35); G.armR.rotation.x = -2.35 * up; G.armR.rotation.z = 0.55 * up; G.armR.rotation.y = -1.1 * up; G.head.rotation.z = 0.08; }
+      if (a === 'shock') {
+        var k2 = Math.min(1, at / 0.18); body.position.z = -0.12 * k2; body.position.y = 0.06 * Math.max(0, 1 - at * 2); body.rotation.x = -0.08 * k2;
+        body.position.x = at < 0.8 ? Math.sin(t * 40) * 0.012 : 0;
+        G.armL.rotation.z = -1.1 * k2; G.armR.rotation.z = 1.1 * k2; G.armL.rotation.x = G.armR.rotation.x = -0.4 * k2; eye = 'shock';
+      }
+      if (a === 'sad') { G.head.rotation.x = 0.42; G.head.rotation.z = -0.1; body.rotation.x = 0.08; G.armL.rotation.z = 0.12; G.armR.rotation.z = -0.12; G.armL.rotation.x = G.armR.rotation.x = -0.15; eye = 'sad'; if (t - lastFx > 1.4) { lastFx = t; emit('drop', 1); } }
+      if (a === 'fly') {
+        var lift = Math.min(1, at / 1.2) * (at > 4.2 ? Math.max(0, (5 - at) / 0.8) : 1);
+        body.position.y = lift * 0.26 + Math.sin(t * 3) * 0.03 * lift; body.rotation.x = -0.12 * lift;
+        G.armR.rotation.x = -2.5 * lift; G.armR.rotation.z = 0.25 * lift; G.armL.rotation.z = -0.35 * lift; G.armL.rotation.x = 0.25 * lift;
+        G.legL.rotation.x = 0.25 * lift; G.legR.rotation.x = 0.1 * lift; if (lift > 0.3) eye = 'happy';
+      }
+      if (a === 'robo') {
+        var step = Math.floor(t * 4) % 4, dir = step % 2 ? 1 : -1;
+        G.head.rotation.y = dir * 0.3; body.position.y = (step % 2) * 0.03; body.rotation.y = dir * 0.2;
+        G.armL.rotation.z = step === 0 ? -1.57 : step === 2 ? -0.6 : -0.15; G.armR.rotation.z = step === 1 ? 1.57 : step === 3 ? 0.6 : 0.15;
+        G.armL.rotation.x = step === 2 ? -1.2 : 0; G.armR.rotation.x = step === 3 ? -1.2 : 0;
+        G.legL.rotation.z = step === 0 ? 0.15 : 0; G.legR.rotation.z = step === 1 ? -0.15 : 0;
+        if (t - lastFx > 0.5) { lastFx = t; emit('note', 1); }
+      }
+      flames.forEach(function (f) {
+        var on = a === 'fly' && body.position.y > 0.05; f.visible = on;
+        if (on) { var fl = 0.8 + Math.random() * 0.35; f.scale.set(Wd * 0.16 * fl, Wd * 0.3 * fl, 1); }
+      });
+      var blink = t > blinkAt && t < blinkAt + 0.14; if (t > blinkAt + 0.14) blinkAt = t + 2 + Math.random() * 3;
+      eyes.forEach(function (e) {
+        if (eye === 'happy') { e.visible = true; e.material = happyM; }
+        else if (eye === 'sad') { e.visible = true; e.material = sadM; }
+        else if (eye === 'shock') { e.visible = true; e.material = shockM; }
+        else if (eye === 'closed' || blink) { e.visible = true; e.material = darkM; }
+        else e.visible = false;
+      });
+      var pul = 0.75 + 0.25 * Math.sin(t * 3), dim = a === 'sleep' || a === 'sad';
+      chest.scale.setScalar(Wd * (dim ? 0.12 : 0.2) * pul); chest.material.opacity = dim ? 0.4 : 1;
+      ant.scale.setScalar(Wd * 0.14 * (0.8 + 0.2 * Math.sin(t * 4 + 1)));
+      for (var j = fx.length - 1; j >= 0; j--) {
+        var s = fx[j], u = s.userData; u.t += dt; if (u.t < u.d) { s.material.opacity = 0; continue; }
+        var k3 = u.t - u.d; s.position.y += dt * 0.6; s.position.x += u.vx * dt; s.material.opacity = Math.max(0, 1 - k3 / 1.6);
+        if (k3 > 1.6) { root.remove(s); fx.splice(j, 1); }
+      }
+    }
+
+    return {
+      group: root, outfits: [], canMask: false,
+      setOutfit: function () {}, setMask: function () {}, hasMask: function () { return false; },
+      emit: emit, update: update
+    };
+  }
+
+  global.YFParted = { build: build, debugColors: false };
+})(window);
