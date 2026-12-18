@@ -48,3 +48,9 @@ const modelKey = (id: string) => 'model:' + id;
 export const putModel = (id: string, glb: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(glb, modelKey(id)));
 export const getModel = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(modelKey(id)));
 export const deleteModel = (id: string) => run<undefined>('readwrite', (s) => s.delete(modelKey(id)));
+
+// Colored version of a generated model (reference image projected onto it), kept next to the raw AI model.
+const texKey = (id: string) => 'tex:' + id;
+export const putTextured = (id: string, glb: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(glb, texKey(id)));
+export const getTextured = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(texKey(id)));
+export const deleteTextured = (id: string) => run<undefined>('readwrite', (s) => s.delete(texKey(id)));

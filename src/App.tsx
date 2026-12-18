@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop } from 'lucide-react';
+import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
-import { deleteImage, deleteModel, getImage, getModel, putImage, putModel } from './lib/imageStore';
+import { deleteImage, deleteModel, deleteTextured, getImage, getModel, getTextured, putImage, putModel, putTextured } from './lib/imageStore';
+import { projectImageOntoModel } from './ai/projectTexture';
 import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
 
 /**
  * `image` = legacy field (old versions saved a temporary blob: URL here, which breaks after reload).
  * `stored` = true when the original image file is saved in IndexedDB (see lib/imageStore.ts).
  */
-type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean };
+type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean };
 
 const DB = 'vnxy-3d-studio-projects';
 function loadProjects(): Project[] {
@@ -43,7 +44,9 @@ export default function App() {
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [generating, setGenerating] = useState(false);
   const [genStatus, setGenStatus] = useState('');
-  const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string } | null>(null);
+  const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean } | null>(null);
+  const [coloring, setColoring] = useState(false);
+  const rawModels = useRef<Record<string, Blob>>({});
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
   const abortGen = useRef<AbortController | null>(null);
   const keepNotice = useRef(false);
@@ -96,12 +99,12 @@ export default function App() {
       : 'Gambar tidak dapat disimpan permanen di browser ini, jadi hanya tersedia sampai halaman ditutup. Ini belum merupakan model 3D.');
   };
 
-  const showModel = (projectId: string, glb: Blob, name: string) => {
+  const showModel = (projectId: string, glb: Blob, name: string, textured = false) => {
     if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
     const url = URL.createObjectURL(glb);
     lastModelUrl.current = url;
     setModelInfo(null);
-    setAiModel({ projectId, url, name });
+    setAiModel({ projectId, url, name, textured });
     setViewerSource({ kind: 'url', url, name });
   };
 
@@ -127,6 +130,7 @@ export default function App() {
     try {
       const glb = await generateShape(file, (p) => setGenStatus(progressText(p)), ctrl.signal);
       const name = target.name.replace(/\.[^.]+$/, '') + '-3d.glb';
+      rawModels.current[target.id] = glb;
       let saved = true;
       try { await putModel(target.id, glb); } catch { saved = false; }
       setProjects((v) => v.map((p) => (p.id === target.id ? { ...p, hasModel: saved } : p)));
@@ -144,13 +148,65 @@ export default function App() {
     }
   };
 
+  const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
+
+  const colorize = async (fromBack: boolean) => {
+    if (!aiModel || coloring) return;
+    const id = aiModel.projectId;
+    const project = projects.find((p) => p.id === id);
+    setColoring(true);
+    setNotice('Menempelkan warna dari gambar ke model…');
+    try {
+      const raw = rawModels.current[id] ?? (await getModel(id));
+      const img = (file && selected?.id === id ? file : undefined) ?? (await getImage(id));
+      if (!raw) throw new Error('model asli tidak ditemukan di browser ini');
+      if (!img) throw new Error('gambar referensi tidak ditemukan di browser ini');
+      rawModels.current[id] = raw;
+      const colored = await projectImageOntoModel(raw, img, { fromBack });
+      let saved = true;
+      try { await putTextured(id, colored); } catch { saved = false; }
+      if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasTexture: true } : p)));
+      keepNotice.current = true;
+      showModel(id, colored, baseName(project?.name || 'model') + '-3d-warna.glb', true);
+      setNotice(`Warna dari gambar ditempel ke model${fromBack ? ' (arah dibalik)' : ''}. Tampak depan mengikuti gambar; belakang dan samping hanya perkiraan warna. Jika gambar tampak di sisi belakang, tekan "Balik arah warna".`);
+    } catch (e) {
+      setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
+    } finally {
+      setColoring(false);
+    }
+  };
+
+  const showRaw = async () => {
+    if (!aiModel) return;
+    const id = aiModel.projectId;
+    const raw = rawModels.current[id] ?? (await getModel(id).catch(() => undefined));
+    const project = projects.find((p) => p.id === id);
+    if (raw) { showModel(id, raw, baseName(project?.name || 'model') + '-3d.glb', false); setNotice('Menampilkan model asli dari AI (tanpa warna).'); }
+  };
+
+  const colorTools = aiModel && (
+    <div className="viewer-actions">
+      <a className="import-glb" href={aiModel.url} download={aiModel.name}><Download size={15} /> Download GLB{aiModel.textured ? ' (berwarna)' : ''}</a>
+      {coloring
+        ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses warna…</span>
+        : aiModel.textured
+          ? <>
+            <button className="import-glb" onClick={() => colorize(true)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
+            <button className="import-glb" onClick={showRaw}><CircleSlash size={15} /> Tanpa warna</button>
+          </>
+          : <button className="import-glb" onClick={() => colorize(false)}><Palette size={15} /> Warnai dari gambar</button>}
+    </div>
+  );
+
   const openProject = async (p: Project) => {
     setSelected(p);
     setPage('3D Viewer');
     if (p.hasModel) {
       try {
+        const colored = p.hasTexture ? await getTextured(p.id) : undefined;
+        if (colored) { showModel(p.id, colored, baseName(p.name) + '-3d-warna.glb', true); setNotice(`Model 3D berwarna "${p.name}" dimuat dari penyimpanan browser.`); return; }
         const glb = await getModel(p.id);
-        if (glb) { showModel(p.id, glb, p.name.replace(/\.[^.]+$/, '') + '-3d.glb'); setNotice(`Model 3D "${p.name}" dimuat dari penyimpanan browser.`); return; }
+        if (glb) { rawModels.current[p.id] = glb; showModel(p.id, glb, baseName(p.name) + '-3d.glb'); setNotice(`Model 3D "${p.name}" dimuat dari penyimpanan browser.`); return; }
       } catch { /* fall through */ }
       setNotice(`Model 3D untuk "${p.name}" tidak ditemukan lagi di browser ini.`);
       return;
@@ -161,6 +217,8 @@ export default function App() {
   const deleteProject = (id: string) => {
     deleteImage(id).catch(() => { /* nothing stored */ });
     deleteModel(id).catch(() => { /* nothing stored */ });
+    deleteTextured(id).catch(() => { /* nothing stored */ });
+    delete rawModels.current[id];
     setProjects((v) => v.filter((p) => p.id !== id));
     if (selected?.id === id) setSelected(null);
   };
@@ -191,7 +249,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.2</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.3</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
@@ -222,13 +280,13 @@ export default function App() {
                 ? <button className="primary wide" onClick={() => abortGen.current?.abort()}><CircleStop size={17} /> Batalkan <span className="free-tag"><Loader2 size={11} className="spin" /> PROSES</span></button>
                 : <button className="primary wide" onClick={runGenerate}><WandSparkles size={17} /> Generate 3D <span className="free-tag">FREE · BETA</span></button>}
               {generating && genStatus && <div className="gen-status"><Loader2 size={14} className="spin" />{genStatus}</div>}
-              <p className="hint-text">Mesin: {HUNYUAN_SPACE} (open-source). Kategori &amp; gaya belum memengaruhi hasil. Hasil berupa bentuk 3D tanpa tekstur.</p>
+              <p className="hint-text">Mesin: {HUNYUAN_SPACE} (open-source). Kategori &amp; gaya belum memengaruhi hasil. Hasil AI berupa bentuk 3D tanpa warna; setelah jadi, tekan "Warnai dari gambar".</p>
               <div className="notice"><AlertCircle size={16} />{notice}</div>
             </section>
             <section className="panel viewer-panel">
               <div className="panel-head"><div><span className="step">02 / PREVIEW</span><h2>3D viewport</h2><p>Interactive preview area</p></div><span className="live-tag">LIVE VIEW</span></div>
               <ThreeViewer source={viewerSource} onInfo={onModelInfo} onError={setNotice} />
-              {aiModel && <div className="viewer-actions"><a className="import-glb" href={aiModel.url} download={aiModel.name}><Download size={15} /> Download GLB</a><button className="import-glb" onClick={() => setPage('3D Viewer')}><Box size={15} /> Open in 3D Viewer</button></div>}
+              {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && colorTools}
             </section>
           </div>
         </>}
@@ -241,7 +299,7 @@ export default function App() {
               const src = projectImage(p);
               return <article className="project" key={p.id}>
                 {src ? <img src={src} alt={p.name} /> : <div className="img-missing" title="Gambar tidak tersedia lagi. Unggah ulang di Create 3D.">?</div>}
-                <div><b>{p.name}</b><small>{p.created} · {p.hasModel ? '3D model (GLB) ✓' : src ? 'Reference image' : 'Gambar hilang — unggah ulang'}</small></div>
+                <div><b>{p.name}</b><small>{p.created} · {p.hasTexture ? '3D model berwarna ✓' : p.hasModel ? '3D model (GLB) ✓' : src ? 'Reference image' : 'Gambar hilang — unggah ulang'}</small></div>
                 <button onClick={() => openProject(p)}>Open</button>
                 <button onClick={() => deleteProject(p.id)} aria-label="Hapus proyek"><Trash2 size={16} /></button>
               </article>;
@@ -254,9 +312,9 @@ export default function App() {
           <div className="viewer-actions">
             <label className="import-glb"><FileBox size={15} /> Import GLB model<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) openModelFile(f); e.target.value = ''; }} /></label>
             <button className="import-glb" onClick={() => { setModelInfo(null); setViewerSource({ kind: 'sample' }); }}><Shapes size={15} /> Load test model</button>
-            {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && <a className="import-glb" href={aiModel.url} download={aiModel.name}><Download size={15} /> Download GLB</a>}
             {viewerSource && <button className="import-glb" onClick={() => { setViewerSource(null); setModelInfo(null); setNotice('Viewer dikosongkan.'); }}><Eraser size={15} /> Clear viewer</button>}
           </div>
+          {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && colorTools}
           {viewerSource?.kind === 'sample' && <p className="hint-text">Model uji adalah manekin sederhana buatan kode untuk menguji viewer — bukan hasil AI.</p>}
           {modelInfo && <div className="model-info">
             <div><span>MODEL</span><b>{modelInfo.name}</b></div>
