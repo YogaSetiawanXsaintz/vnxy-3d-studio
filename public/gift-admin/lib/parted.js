@@ -5,7 +5,7 @@
  * Tambahan: mata berkedip / senyum / sedih / kaget, lampu dada & antena, api roket.
  *
  * build(scene, texture, preset) -> { group, outfits, canMask, setOutfit, setMask, hasMask, emit, update }
- * Aksi: idle wave nod walk dance jump love sleep clap salute shock sad fly robo
+ * Aksi: idle wave nod walk dance jump love sleep clap salute shock sad fly robo spin bow cheer think laugh kiss angry star
  */
 (function (global) {
   'use strict';
@@ -101,16 +101,37 @@
 
   function build(scene, texture, presetName) {
     var C = typeof presetName === 'object' && presetName ? fromData(presetName) : (PRESETS[presetName] || PRESETS.robot);
-    var src = null;
+    // Gabungkan SEMUA mesh di GLB (banyak model punya rambut/baju/badan sebagai mesh terpisah).
+    // Warna disatukan ke warna per titik; tiap mesh sumber tetap memakai tekstur & materialnya sendiri.
     scene.updateMatrixWorld(true);
-    scene.traverse(function (o) { if (o.isMesh && !src) src = o; });
-    var geo = src.geometry.clone(); geo.applyMatrix4(src.matrixWorld);
-    if (!geo.index) { var ii = new Uint32Array(geo.attributes.position.count); for (var q = 0; q < ii.length; q++) ii[q] = q; geo.setIndex(new T.BufferAttribute(ii, 1)); }
+    var srcs = []; scene.traverse(function (o) { if (o.isMesh && o.geometry && o.geometry.attributes.position) srcs.push(o); });
+    var aP = [], aU = [], aC = [], aI = [], triMat = [], mats = [], col = new T.Color();
+    srcs.forEach(function (m) {
+      var g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld);
+      var n = g.attributes.position.count, base = aP.length / 3, mm = [].concat(m.material)[0] || {};
+      var map = (srcs.length === 1 && texture) || mm.map || null;
+      var mi = mats.length;
+      mats.push(new T.MeshStandardMaterial({ map: map, vertexColors: true, color: 0xffffff, roughness: 0.6, metalness: 0,
+        transparent: !!mm.transparent, opacity: mm.opacity == null ? 1 : mm.opacity, side: mm.side || T.FrontSide }));
+      var pa = g.attributes.position, ua = g.attributes.uv, ca = g.attributes.color;
+      var cn = ca && ca.normalized ? (ca.array instanceof Uint8Array ? 255 : ca.array instanceof Uint16Array ? 65535 : 1) : 1;
+      if (!ca) { if (map) col.setRGB(1, 1, 1); else if (mm.color) col.copy(mm.color); else col.setRGB(0.87, 0.87, 0.87); }
+      for (var i = 0; i < n; i++) {
+        aP.push(pa.getX(i), pa.getY(i), pa.getZ(i));
+        aU.push(ua ? ua.getX(i) : 0, ua ? ua.getY(i) : 0);
+        if (ca) aC.push(ca.getX(i) / cn, ca.getY(i) / cn, ca.getZ(i) / cn); else aC.push(col.r, col.g, col.b);
+      }
+      var ix = g.index ? g.index.array : null, cnt = ix ? ix.length : n;
+      for (var k = 0; k < cnt; k++) aI.push(base + (ix ? ix[k] : k));
+      for (var k2 = 0; k2 < cnt; k2 += 3) triMat.push(mi);
+    });
+    var geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(aP, 3));
+    geo.setAttribute('uv', new T.Float32BufferAttribute(aU, 2));
+    geo.setAttribute('color', new T.Float32BufferAttribute(aC, 3));
+    geo.setIndex(aI);
     smoothNormals(geo);
-    // Tekstur terpisah (robot) / tekstur di dalam GLB / warna per titik (hasil "Warnai dari gambar")
-    var srcMat = [].concat(src.material)[0] || {};
-    var map = texture || srcMat.map || null, vcol = !map && !!geo.attributes.color;
-    var mat = new T.MeshStandardMaterial({ map: map, vertexColors: vcol, color: map || vcol ? 0xffffff : (srcMat.color ? srcMat.color.getHex() : 0xdddddd), roughness: 0.6, metalness: 0 });
+    var mat = mats.length === 1 ? mats[0] : mats;
     geo.computeBoundingBox();
     var mn = geo.boundingBox.min, mx = geo.boundingBox.max, Wd = mx.x - mn.x, Hd = mx.y - mn.y;
     function P(nx, ny) { return new T.Vector3(mn.x + nx * Wd, mx.y - ny * Hd, 0); }
@@ -127,7 +148,8 @@
       else if (arm > 0) p = 'armR';
       else if (ny > C.legTop) p = nx < 0.5 ? 'legL' : 'legR';
       else p = 'torso';
-      parts[p].push(idx[t], idx[t + 1], idx[t + 2]);
+      var mi2 = triMat[t / 3], L = parts[p][mi2] || (parts[p][mi2] = []);
+      L.push(idx[t], idx[t + 1], idx[t + 2]);
     }
     var JO = {};
     Object.keys(C.joints).forEach(function (k) { JO[k] = P(C.joints[k][0], C.joints[k][1]); });
@@ -136,7 +158,9 @@
     Object.keys(parts).forEach(function (k) {
       var gg = new T.BufferGeometry();
       ['position', 'uv', 'normal', 'color'].forEach(function (n) { if (geo.attributes[n]) gg.setAttribute(n, geo.attributes[n]); });
-      gg.setIndex(parts[k]);
+      var all = [];
+      parts[k].forEach(function (L, mi3) { if (!L) return; gg.addGroup(all.length, L.length, mi3); for (var z = 0; z < L.length; z++) all.push(L[z]); });
+      gg.setIndex(all);
       // Mode periksa potongan (panel pembuat): tiap bagian diberi warna sendiri
       var pm = global.YFParted && global.YFParted.debugColors ? new T.MeshLambertMaterial({ color: { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, armR: 0x39d98a, legL: 0xb266ff, legR: 0xff8a3d }[k] }) : mat;
       var m = new T.Mesh(gg, pm); m.position.copy(JO[k]).negate();
@@ -178,7 +202,7 @@
     // ---- efek melayang (hati, not, zzz, ...) ----
     var fx = [];
     function emit(kind, n) {
-      var e = { heart: '💗', note: '♪', z: '💤', star: '✨', drop: '💧', clap: '👏' }[kind] || kind;
+      var e = { heart: '💗', note: '♪', z: '💤', star: '✨', drop: '💧', clap: '👏', ask: '❓', laugh: '😂', kiss: '😘', angry: '💢', party: '🎉' }[kind] || kind;
       for (var i = 0; i < (n || 1); i++) {
         var s = textSprite(e); s.position.set((Math.random() - 0.5) * Wd * 0.8, Hd * (0.75 + Math.random() * 0.2) + mn.y, (mn.z + mx.z) / 2 + 0.3);
         s.scale.set(Wd * 0.18, Wd * 0.18, 1); s.userData = { t: 0, d: i * 0.12, vx: (Math.random() - 0.5) * 0.3 };
@@ -233,6 +257,18 @@
         G.legL.rotation.z = step === 0 ? 0.15 : 0; G.legR.rotation.z = step === 1 ? -0.15 : 0;
         if (t - lastFx > 0.5) { lastFx = t; emit('note', 1); }
       }
+      // ---- efek baru ----
+      if (a === 'spin') { body.rotation.y = Math.min(1, at / 1.6) * Math.PI * 2; G.armL.rotation.z = -1.3; G.armR.rotation.z = 1.3; body.position.y = Math.sin(Math.min(1, at / 1.6) * Math.PI) * 0.08; eye = 'happy'; }
+      if (a === 'bow') { var bw = Math.sin(Math.min(1, at / 2.4) * Math.PI); G.torso.rotation.x = 0.55 * bw; G.head.rotation.x = 0.25 * bw; G.armL.rotation.x = G.armR.rotation.x = 0.25 * bw; eye = bw > 0.3 ? 'happy' : eye; }
+      if (a === 'cheer') {
+        var ch = Math.abs(Math.sin(t * 7)); body.position.y = ch * 0.1; G.armL.rotation.z = -2.6 + ch * 0.3; G.armR.rotation.z = 2.6 - ch * 0.3;
+        G.legL.rotation.z = ch * 0.15; G.legR.rotation.z = -ch * 0.15; eye = 'happy'; if (t - lastFx > 0.45) { lastFx = t; emit('party', 1); }
+      }
+      if (a === 'think') { G.armR.rotation.x = -2.0; G.armR.rotation.z = -0.35; G.head.rotation.z = 0.18; G.head.rotation.x = Math.sin(t * 1.5) * 0.06; G.armL.rotation.x = -0.9; G.armL.rotation.z = 0.6; if (t - lastFx > 1) { lastFx = t; emit('ask', 1); } }
+      if (a === 'laugh') { var lg = Math.sin(t * 22); body.position.y = Math.abs(lg) * 0.025; G.head.rotation.x = -0.15 + lg * 0.05; G.torso.rotation.x = -0.06; G.armL.rotation.x = G.armR.rotation.x = -0.9; G.armL.rotation.z = 0.5; G.armR.rotation.z = -0.5; eye = 'happy'; if (t - lastFx > 0.7) { lastFx = t; emit('laugh', 1); } }
+      if (a === 'kiss') { var kp = Math.min(1, at / 0.5); G.armR.rotation.x = -2.2 * (at < 1.1 ? kp : Math.max(0, 1 - (at - 1.1) * 3)); G.armR.rotation.z = -0.3; G.head.rotation.z = -0.1; eye = 'happy'; if (at > 1.1 && t - lastFx > 2) { lastFx = t; emit('kiss', 3); } }
+      if (a === 'angry') { G.armL.rotation.x = G.armR.rotation.x = -0.5; G.armL.rotation.z = 0.9; G.armR.rotation.z = -0.9; G.head.rotation.y = Math.sin(t * 2) * 0.4; body.position.x = Math.sin(t * 30) * 0.006; eye = 'sad'; if (t - lastFx > 0.8) { lastFx = t; emit('angry', 1); } }
+      if (a === 'star') { var sp = Math.min(1, at / 0.4); G.armL.rotation.z = -2.2 * sp; G.armR.rotation.z = 2.2 * sp; G.legL.rotation.z = 0.25 * sp; G.legR.rotation.z = -0.25 * sp; body.position.y = 0.05 * sp; eye = 'happy'; if (t - lastFx > 0.3) { lastFx = t; emit('star', 2); } }
       flames.forEach(function (f) {
         var on = a === 'fly' && body.position.y > 0.05; f.visible = on;
         if (on) { var fl = 0.8 + Math.random() * 0.35; f.scale.set(Wd * 0.16 * fl, Wd * 0.3 * fl, 1); }
