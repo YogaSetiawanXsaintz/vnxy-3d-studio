@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone, ImagePlus } from 'lucide-react';
+import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone, ImagePlus, Footprints } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
 import { deleteBack, deleteImage, deleteModel, deleteTextured, getBack, getImage, getModel, getTextured, putBack, putImage, putModel, putTextured } from './lib/imageStore';
 import { projectImageOntoModel } from './ai/projectTexture';
 import { simpleRig } from './ai/simpleRig';
+import { animateRigged, inspectCharacter, loadAnimation, rigAndAnimate, type AnimResult, type AnimSource, type Markers, type ModelPrep } from './ai/animRig';
+import RigMarkers from './viewer/RigMarkers';
 import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
 
 /**
@@ -48,6 +50,9 @@ export default function App() {
   const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean; colorBack?: boolean } | null>(null);
   const [coloring, setColoring] = useState(false);
   const [rigging, setRigging] = useState(false);
+  const [animating, setAnimating] = useState(false);
+  const [rigJob, setRigJob] = useState<{ prep: ModelPrep; src: AnimSource; model: Blob; name: string } | null>(null);
+  const [rigBusy, setRigBusy] = useState(false);
   const rawModels = useRef<Record<string, Blob>>({});
   const refImages = useRef<Record<string, Blob>>({});
   const backImages = useRef<Record<string, Blob>>({});
@@ -294,6 +299,69 @@ export default function App() {
     }
   };
 
+  const errText = (e: unknown) => (e as Error)?.message || String(e);
+
+  const showAnimated = (res: AnimResult, name: string) => {
+    if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
+    const url = URL.createObjectURL(res.blob);
+    lastModelUrl.current = url;
+    importedFile.current = null;
+    setAiModel(null);
+    setModelInfo(null);
+    keepNotice.current = true;
+    setViewerSource({ kind: 'url', url, name: baseName(name).replace(/-(rig|animasi)$/, '') + '-animasi.glb' });
+    setNotice(`Animasi "${res.added}" terpasang (${res.bones} tulang, ${res.frames} frame). Daftar animasi ada di bawah viewer; tekan ikon ⬇ di sampingnya untuk mengunduh GLB beserta semua animasi. Mau gerakan lain? Tekan "Tambah animasi…" lagi.`);
+  };
+
+  /** Put an animation file (Mixamo GLB/FBX) onto the character in the viewer. */
+  const addAnimation = async (f: File) => {
+    if (animating || viewerSource?.kind !== 'url') return;
+    setAnimating(true);
+    setNotice(`Membaca animasi "${f.name}"…`);
+    try {
+      const src = await loadAnimation(f);
+      const model = await (await fetch(viewerSource.url)).blob();
+      const check = await inspectCharacter(model);
+      if (check.kind === 'rigged') {
+        setNotice(`Karakter sudah punya kerangka. Menambahkan animasi "${src.name}"…`);
+        showAnimated(await animateRigged(model, src), viewerSource.name);
+      } else {
+        setRigJob({ prep: check.prep, src, model, name: viewerSource.name });
+        setNotice('Karakter belum punya tulang. Cek titik sendi di jendela yang terbuka, lalu tekan "Pasang & gerakkan".');
+      }
+    } catch (e) {
+      setNotice('Gagal menambah animasi: ' + errText(e));
+    } finally {
+      setAnimating(false);
+    }
+  };
+
+  const confirmRig = async (markers: Markers) => {
+    if (!rigJob || rigBusy) return;
+    setRigBusy(true);
+    await new Promise((r) => setTimeout(r, 50)); // let the spinner paint before the heavy work
+    try {
+      const res = await rigAndAnimate(rigJob.prep, markers, rigJob.src);
+      setRigJob(null);
+      showAnimated(res, rigJob.name);
+    } catch (e) {
+      setNotice('Gagal memasang kerangka: ' + errText(e));
+    } finally {
+      setRigBusy(false);
+    }
+  };
+
+  const flipRig = async () => {
+    if (!rigJob || rigBusy) return;
+    setRigBusy(true);
+    try {
+      const check = await inspectCharacter(rigJob.model, !rigJob.prep.flipped);
+      if (check.kind === 'mesh') setRigJob({ ...rigJob, prep: check.prep });
+    } finally {
+      setRigBusy(false);
+    }
+  };
+
   /** Color an imported GLB (e.g. made in Google Colab) with a reference photo and keep both as a project. */
   const colorizeImported = async (img: File) => {
     const glb = importedFile.current;
@@ -340,9 +408,10 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.8</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.9</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
+    {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}
 
     <main>
       <header><button className="menu-btn" onClick={() => setMobileOpen(true)}><Menu /></button><div className="crumb">Workspace <span>/</span> {page}</div><div className="header-right"><span className="status"><i /> UI ONLINE</span><div className="avatar">V</div></div></header>
@@ -412,6 +481,12 @@ export default function App() {
               : <button className="import-glb" onClick={rigCurrent}><Bone size={15} /> Rig sederhana (tanpa AI)</button>}
             <span className="hint-text">Menambah tulang punggung, leher & kepala untuk animasi ringan. Warnai model dulu sebelum memasang rig.</span>
           </div>}
+          {viewerSource?.kind === 'url' && modelInfo && <div className="viewer-actions">
+            {animating
+              ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses animasi…</span>
+              : <label className="import-glb"><Footprints size={15} /> Tambah animasi…<input type="file" accept=".glb,.gltf,.fbx" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addAnimation(f); e.target.value = ''; }} /></label>}
+            <span className="hint-text">File animasi Mixamo (GLB/FBX), mis. Running, Idle, Dance. Karakter tanpa tulang otomatis diberi kerangka lengkap. Warnai model dulu sebelum menambah animasi.</span>
+          </div>}
           {viewerSource?.kind === 'url' && (!aiModel || viewerSource.url !== aiModel.url) && !modelInfo?.skinned && <div className="viewer-actions">
             {coloring
               ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses warna…</span>
@@ -445,7 +520,7 @@ export default function App() {
             <div><span>STATUS</span><b>{engineOnline == null ? 'Belum dicek' : engineOnline ? 'Online' : 'Tidak dapat dihubungi'}</b></div>
           </div>
           <div className="viewer-actions"><button className="import-glb" onClick={async () => { setEngineOnline(null); setEngineOnline(await checkEngine()); }}><Activity size={15} /> Cek status sekarang</button></div>
-          <div className="notice"><AlertCircle size={16} /><span>Batasan jujur: GPU gratis Hugging Face memberi kuota harian kecil (sekitar 2 menit GPU per hari untuk pengunjung tanpa login, dihitung per jaringan/IP). Biasanya cukup untuk beberapa kali generate. Jika kuota habis, aplikasi menampilkan pesannya dan kamu bisa mencoba lagi besok. Hasil berupa bentuk 3D tanpa tekstur. Rigging dan animasi belum aktif.</span></div>
+          <div className="notice"><AlertCircle size={16} /><span>Batasan jujur: GPU gratis Hugging Face memberi kuota harian kecil (sekitar 2 menit GPU per hari untuk pengunjung tanpa login, dihitung per jaringan/IP). Biasanya cukup untuk beberapa kali generate. Jika kuota habis, aplikasi menampilkan pesannya dan kamu bisa mencoba lagi besok. Hasil berupa bentuk 3D tanpa tekstur. Animasi: di 3D Viewer tekan "Tambah animasi…" lalu pilih file animasi Mixamo (GLB/FBX).</span></div>
         </section>}
 
         {['Rigging Studio', 'Animation Studio', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />Rigging and animation are not active yet. AI generation uses a free Hugging Face Space. No paid service is connected.</div></section>}
