@@ -42,3 +42,9 @@ function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDB
 export const putImage = (id: string, blob: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(blob, id));
 export const getImage = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(id));
 export const deleteImage = (id: string) => run<undefined>('readwrite', (s) => s.delete(id));
+
+// Generated 3D models (GLB) are kept in the same store under a separate key.
+const modelKey = (id: string) => 'model:' + id;
+export const putModel = (id: string, glb: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(glb, modelKey(id)));
+export const getModel = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(modelKey(id)));
+export const deleteModel = (id: string) => run<undefined>('readwrite', (s) => s.delete(modelKey(id)));

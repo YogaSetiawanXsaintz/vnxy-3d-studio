@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser } from 'lucide-react';
+import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
-import { deleteImage, getImage, putImage } from './lib/imageStore';
+import { deleteImage, deleteModel, getImage, getModel, putImage, putModel } from './lib/imageStore';
+import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
 
 /**
  * `image` = legacy field (old versions saved a temporary blob: URL here, which breaks after reload).
  * `stored` = true when the original image file is saved in IndexedDB (see lib/imageStore.ts).
  */
-type Project = { id: string; name: string; image: string; created: string; stored?: boolean };
+type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean };
 
 const DB = 'vnxy-3d-studio-projects';
 function loadProjects(): Project[] {
@@ -15,6 +16,16 @@ function loadProjects(): Project[] {
 }
 
 const fmt = (n: number) => n.toLocaleString('id-ID');
+
+function progressText(p: GenProgress): string {
+  switch (p.stage) {
+    case 'connect': return 'Menghubungi mesin AI (Hunyuan3D-2)…';
+    case 'upload': return 'Mengirim gambar…';
+    case 'queue': return p.position != null ? `Dalam antrean GPU gratis · posisi ${p.position + 1}${p.eta ? ` · perkiraan ${Math.round(p.eta)} detik` : ''}` : 'Menunggu GPU gratis…';
+    case 'running': return 'AI sedang membuat bentuk 3D' + (p.detail ? ` · ${p.detail}` : '…');
+    case 'download': return 'Mengunduh dan memeriksa file GLB…';
+  }
+}
 
 export default function App() {
   const [page, setPage] = useState('Create 3D');
@@ -30,6 +41,12 @@ export default function App() {
   const [style, setStyle] = useState('Anime 3D');
   const [viewerSource, setViewerSource] = useState<ViewerSource>(null);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [genStatus, setGenStatus] = useState('');
+  const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string } | null>(null);
+  const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
+  const abortGen = useRef<AbortController | null>(null);
+  const keepNotice = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const lastModelUrl = useRef<string | null>(null);
 
@@ -79,8 +96,71 @@ export default function App() {
       : 'Gambar tidak dapat disimpan permanen di browser ini, jadi hanya tersedia sampai halaman ditutup. Ini belum merupakan model 3D.');
   };
 
+  const showModel = (projectId: string, glb: Blob, name: string) => {
+    if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
+    const url = URL.createObjectURL(glb);
+    lastModelUrl.current = url;
+    setModelInfo(null);
+    setAiModel({ projectId, url, name });
+    setViewerSource({ kind: 'url', url, name });
+  };
+
+  const runGenerate = async () => {
+    if (generating) return;
+    if (!image || !file) { setNotice('Upload gambar karakter terlebih dahulu, lalu tekan Generate 3D.'); return; }
+    // Save the reference image as a project first (reuse it if it was already saved).
+    let project = projects.find((p) => p.id === selected?.id && p.name === fileName && (imageUrls[p.id] === image));
+    if (!project) {
+      const id = crypto.randomUUID();
+      let stored = false;
+      try { await putImage(id, file); stored = true; } catch { stored = false; }
+      project = { id, name: fileName, image: stored ? '' : image, created: new Date().toLocaleDateString('id-ID'), stored };
+      setImageUrls((v) => ({ ...v, [id]: image }));
+      setProjects((v) => [project!, ...v]);
+      setSelected(project);
+    }
+    const target = project;
+    const ctrl = new AbortController();
+    abortGen.current = ctrl;
+    setGenerating(true);
+    setNotice('Memproses dengan AI. Biasanya 30 detik sampai beberapa menit, tergantung antrean GPU gratis. Jangan tutup halaman ini.');
+    try {
+      const glb = await generateShape(file, (p) => setGenStatus(progressText(p)), ctrl.signal);
+      const name = target.name.replace(/\.[^.]+$/, '') + '-3d.glb';
+      let saved = true;
+      try { await putModel(target.id, glb); } catch { saved = false; }
+      setProjects((v) => v.map((p) => (p.id === target.id ? { ...p, hasModel: saved } : p)));
+      keepNotice.current = true;
+      showModel(target.id, glb, name);
+      setEngineOnline(true);
+      setNotice(`Model 3D berhasil dibuat oleh AI (${(glb.size / 1024 / 1024).toFixed(1)} MB). Bentuk tanpa tekstur (putih). ${saved ? 'Tersimpan di browser ini.' : 'Gagal disimpan permanen — unduh file GLB-nya.'}`);
+    } catch (e) {
+      const err = e instanceof AiError ? e : new AiError(String(e));
+      setNotice(err.message);
+    } finally {
+      setGenerating(false);
+      setGenStatus('');
+      abortGen.current = null;
+    }
+  };
+
+  const openProject = async (p: Project) => {
+    setSelected(p);
+    setPage('3D Viewer');
+    if (p.hasModel) {
+      try {
+        const glb = await getModel(p.id);
+        if (glb) { showModel(p.id, glb, p.name.replace(/\.[^.]+$/, '') + '-3d.glb'); setNotice(`Model 3D "${p.name}" dimuat dari penyimpanan browser.`); return; }
+      } catch { /* fall through */ }
+      setNotice(`Model 3D untuk "${p.name}" tidak ditemukan lagi di browser ini.`);
+      return;
+    }
+    setNotice(`"${p.name}" baru berisi gambar referensi. Buka Create 3D, upload gambarnya, lalu tekan Generate 3D.`);
+  };
+
   const deleteProject = (id: string) => {
     deleteImage(id).catch(() => { /* nothing stored */ });
+    deleteModel(id).catch(() => { /* nothing stored */ });
     setProjects((v) => v.filter((p) => p.id !== id));
     if (selected?.id === id) setSelected(null);
   };
@@ -98,7 +178,10 @@ export default function App() {
 
   const onModelInfo = (info: ModelInfo | null) => {
     setModelInfo(info);
-    if (info) setNotice(`Model "${info.name}" dimuat: ${fmt(info.triangles)} segitiga${info.skinned ? ', memiliki skeleton' : ''}.`);
+    if (!info) return;
+    const detail = `${fmt(info.triangles)} segitiga${info.skinned ? ', memiliki skeleton' : ''}`;
+    if (keepNotice.current) { keepNotice.current = false; setNotice((n) => `${n} (${detail})`); return; }
+    setNotice(`Model "${info.name}" dimuat: ${detail}.`);
   };
 
   const nav = [['Create 3D', WandSparkles], ['My Characters', FolderOpen], ['3D Viewer', Box], ['Rigging Studio', Layers3], ['Animation Studio', Sparkles], ['AI Engine Status', Activity], ['Settings', Settings]] as const;
@@ -108,7 +191,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.1</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.2</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
@@ -120,8 +203,8 @@ export default function App() {
         {page === 'Create 3D' && <>
           <div className="stats">
             <div className="stat"><span>PROJECTS</span><b>{projects.length.toString().padStart(2, '0')}</b><small>Saved in this browser</small></div>
-            <div className="stat"><span>AI ENGINE</span><b className="yellow">NOT CONNECTED</b><small>Cloud worker setup pending</small></div>
-            <div className="stat"><span>EXPORTS</span><b>00</b><small>GLB export not available yet</small></div>
+            <div className="stat"><span>AI ENGINE</span><b className="yellow">HUNYUAN3D-2 · FREE</b><small>Hugging Face Space · kuota harian terbatas</small></div>
+            <div className="stat"><span>3D MODELS</span><b>{projects.filter((p) => p.hasModel).length.toString().padStart(2, '0')}</b><small>GLB dibuat AI, tersimpan di browser</small></div>
           </div>
           <div className="workspace-grid">
             <section className="panel upload-panel">
@@ -135,12 +218,17 @@ export default function App() {
                 <label>Character category<select value={category} onChange={(e) => setCategory(e.target.value)}>{['Human', 'Anime', 'Chibi', 'Cartoon', 'Animal', 'Game', 'Fantasy', 'Custom'].map((x) => <option key={x}>{x}</option>)}</select></label>
                 <label>Visual style<select value={style} onChange={(e) => setStyle(e.target.value)}>{['Realistic 3D', 'Anime 3D', 'Cute 3D', 'Stylized 3D', 'Low Poly', 'High Detail', 'Game Ready'].map((x) => <option key={x}>{x}</option>)}</select></label>
               </div>
-              <button className="primary wide" onClick={() => setNotice('AI image-to-3D worker belum terhubung. Belum ada proses generate yang dijalankan.')}><WandSparkles size={17} /> Generate 3D <span className="free-tag">ENGINE PENDING</span></button>
+              {generating
+                ? <button className="primary wide" onClick={() => abortGen.current?.abort()}><CircleStop size={17} /> Batalkan <span className="free-tag"><Loader2 size={11} className="spin" /> PROSES</span></button>
+                : <button className="primary wide" onClick={runGenerate}><WandSparkles size={17} /> Generate 3D <span className="free-tag">FREE · BETA</span></button>}
+              {generating && genStatus && <div className="gen-status"><Loader2 size={14} className="spin" />{genStatus}</div>}
+              <p className="hint-text">Mesin: {HUNYUAN_SPACE} (open-source). Kategori &amp; gaya belum memengaruhi hasil. Hasil berupa bentuk 3D tanpa tekstur.</p>
               <div className="notice"><AlertCircle size={16} />{notice}</div>
             </section>
             <section className="panel viewer-panel">
               <div className="panel-head"><div><span className="step">02 / PREVIEW</span><h2>3D viewport</h2><p>Interactive preview area</p></div><span className="live-tag">LIVE VIEW</span></div>
               <ThreeViewer source={viewerSource} onInfo={onModelInfo} onError={setNotice} />
+              {aiModel && <div className="viewer-actions"><a className="import-glb" href={aiModel.url} download={aiModel.name}><Download size={15} /> Download GLB</a><button className="import-glb" onClick={() => setPage('3D Viewer')}><Box size={15} /> Open in 3D Viewer</button></div>}
             </section>
           </div>
         </>}
@@ -153,8 +241,8 @@ export default function App() {
               const src = projectImage(p);
               return <article className="project" key={p.id}>
                 {src ? <img src={src} alt={p.name} /> : <div className="img-missing" title="Gambar tidak tersedia lagi. Unggah ulang di Create 3D.">?</div>}
-                <div><b>{p.name}</b><small>{p.created} · {src ? 'Reference image' : 'Gambar hilang — unggah ulang'}</small></div>
-                <button onClick={() => { setSelected(p); setPage('3D Viewer'); setNotice(`"${p.name}" baru berisi gambar referensi. Model 3D belum dibuat karena mesin AI belum terhubung.`); }}>Open</button>
+                <div><b>{p.name}</b><small>{p.created} · {p.hasModel ? '3D model (GLB) ✓' : src ? 'Reference image' : 'Gambar hilang — unggah ulang'}</small></div>
+                <button onClick={() => openProject(p)}>Open</button>
                 <button onClick={() => deleteProject(p.id)} aria-label="Hapus proyek"><Trash2 size={16} /></button>
               </article>;
             })}</div>}
@@ -166,6 +254,7 @@ export default function App() {
           <div className="viewer-actions">
             <label className="import-glb"><FileBox size={15} /> Import GLB model<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) openModelFile(f); e.target.value = ''; }} /></label>
             <button className="import-glb" onClick={() => { setModelInfo(null); setViewerSource({ kind: 'sample' }); }}><Shapes size={15} /> Load test model</button>
+            {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && <a className="import-glb" href={aiModel.url} download={aiModel.name}><Download size={15} /> Download GLB</a>}
             {viewerSource && <button className="import-glb" onClick={() => { setViewerSource(null); setModelInfo(null); setNotice('Viewer dikosongkan.'); }}><Eraser size={15} /> Clear viewer</button>}
           </div>
           {viewerSource?.kind === 'sample' && <p className="hint-text">Model uji adalah manekin sederhana buatan kode untuk menguji viewer — bukan hasil AI.</p>}
@@ -181,12 +270,24 @@ export default function App() {
           </div>}
           {selected && <div className="selected-ref">
             {projectImage(selected) && <img src={projectImage(selected)} alt={selected.name} />}
-            <div><span className="step">REFERENCE</span><b>{selected.name}</b><small>Gambar referensi · belum ada model 3D</small></div>
+            <div><span className="step">REFERENCE</span><b>{selected.name}</b><small>Gambar referensi · {selected.hasModel || aiModel?.projectId === selected.id ? 'model 3D dibuat AI' : 'belum ada model 3D'}</small></div>
           </div>}
           <div className="notice"><AlertCircle size={16} />{notice}</div>
         </section>}
 
-        {['Rigging Studio', 'Animation Studio', 'AI Engine Status', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'AI Engine Status' ? 'Cloud AI worker has not been configured.' : page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />AI generation, rigging, and animation are not active yet. No paid service is connected.</div></section>}
+        {page === 'AI Engine Status' && <section className="panel">
+          <div className="panel-head"><div><span className="step">ENGINE</span><h2>AI Engine Status</h2><p>Mesin image-to-3D yang dipakai aplikasi ini.</p></div><Activity /></div>
+          <div className="model-info">
+            <div><span>ENGINE</span><b>Hunyuan3D-2 (Tencent, open-source)</b></div>
+            <div><span>HOST</span><b>Hugging Face Space · ZeroGPU</b></div>
+            <div><span>BIAYA</span><b>Gratis · tanpa token</b></div>
+            <div><span>STATUS</span><b>{engineOnline == null ? 'Belum dicek' : engineOnline ? 'Online' : 'Tidak dapat dihubungi'}</b></div>
+          </div>
+          <div className="viewer-actions"><button className="import-glb" onClick={async () => { setEngineOnline(null); setEngineOnline(await checkEngine()); }}><Activity size={15} /> Cek status sekarang</button></div>
+          <div className="notice"><AlertCircle size={16} /><span>Batasan jujur: GPU gratis Hugging Face memberi kuota harian kecil (sekitar 2 menit GPU per hari untuk pengunjung tanpa login, dihitung per jaringan/IP). Biasanya cukup untuk beberapa kali generate. Jika kuota habis, aplikasi menampilkan pesannya dan kamu bisa mencoba lagi besok. Hasil berupa bentuk 3D tanpa tekstur. Rigging dan animasi belum aktif.</span></div>
+        </section>}
+
+        {['Rigging Studio', 'Animation Studio', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />Rigging and animation are not active yet. AI generation uses a free Hugging Face Space. No paid service is connected.</div></section>}
 
         <footer>© 2026 VNXYTECH <span>Built for personal creation</span></footer>
       </div>

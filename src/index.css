@@ -22,3 +22,7 @@
 .scrim{display:none}
 @media(max-width:900px){.scrim{display:block;position:fixed;inset:0;background:#0009;z-index:4}}
 @media(max-width:560px){.model-info{grid-template-columns:repeat(2,1fr)}.viewer-tools span{font-size:9px}}
+/* v1.2 — AI generation */
+.spin{animation:vnxy-spin 1s linear infinite}@keyframes vnxy-spin{to{transform:rotate(360deg)}}
+.gen-status{display:flex;align-items:center;gap:8px;margin-top:10px;color:#50e5c0;font-size:11px}
+a.import-glb{text-decoration:none}
