@@ -105,6 +105,10 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
           <div class="sl">Lengan sampai<input type="range" min="0.3" max="1" step="0.005" data-p="arm.mid"><span></span></div>
           <div class="sl">Batas lengan kiri<input type="range" min="0.05" max="0.48" step="0.005" data-p="arm.l1"><span></span></div>
           <div class="sl">Batas lengan kanan<input type="range" min="0.52" max="0.95" step="0.005" data-p="arm.r1"><span></span></div>
+          <div class="hint">Kalau tangan menjuntai lebih jauh dari bahu (pose A), atur bagian ujung tangan:</div>
+          <div class="sl">Ujung tangan sampai<input type="range" min="0.3" max="1" step="0.005" data-p="arm.bot"><span></span></div>
+          <div class="sl">Ujung tangan kiri<input type="range" min="0.02" max="0.48" step="0.005" data-p="arm.l2"><span></span></div>
+          <div class="sl">Ujung tangan kanan<input type="range" min="0.52" max="0.98" step="0.005" data-p="arm.r2"><span></span></div>
           <div class="chk"><label><input type="checkbox" id="showCuts" checked> Tampilkan warna potongan</label></div>
         </div>
 
@@ -163,8 +167,8 @@ var KEY = 'sb_publishable_FjI0Ed-dIdKo8CrbnepOgg_UD_jEQBP'; // kunci publik (ama
 var BUCKET = 'gift-assets';
 var $ = function (id) { return document.getElementById(id); };
 var tok = sessionStorage.getItem('yf_gift_tok') || '';
-var FX_WHOLE = ['Walk', 'Run', 'Jump', 'Dance', 'Sound'];
-var FX_PARTED = ['Wave', 'Nod', 'Dance', 'Robo', 'Clap', 'Salute', 'Love', 'Fly', 'Shock', 'Sad', 'Sleep', 'Jump', 'Walk'];
+var FX_WHOLE = ['Wave', 'Dance', 'Love', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Star', 'Angry', 'Jump', 'Walk', 'Run', 'Sleep', 'Sound'];
+var FX_PARTED = ['Wave', 'Nod', 'Dance', 'Robo', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Clap', 'Salute', 'Love', 'Star', 'Fly', 'Shock', 'Sad', 'Angry', 'Sleep', 'Jump', 'Walk'];
 var LBL = YF3D.LABELS;
 LBL.Sound = 'Bersuara (lompat kecil)';
 
@@ -290,7 +294,7 @@ $('kgo').onclick = function () {
 };
 
 // ---------- Formulir gift ----------
-var DEF_PRESET = { headBottom: 0.33, legTop: 0.62, arm: { top: 0.36, mid: 0.62, l1: 0.28, r1: 0.72 } };
+var DEF_PRESET = { headBottom: 0.33, legTop: 0.62, arm: { top: 0.36, mid: 0.62, bot: 0.62, l1: 0.28, r1: 0.72, l2: 0.28, r2: 0.72 } };
 var F = {}, yf = null, modelObjUrl = null, texObjUrl = null;
 function resetForm() {
   F = { editId: null, folder: null, key: rnd(4), engine: 'whole', preset: JSON.parse(JSON.stringify(DEF_PRESET)), yaw: 0,
@@ -387,7 +391,7 @@ function setEngine(e, keepFx) {
   $('fxPick').innerHTML = '';
   all.forEach(function (k) {
     var l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = F.fx.indexOf(k) >= 0;
-    c.onchange = function () { F.fx = all.filter(function (x) { return x === k ? c.checked : F.fx.indexOf(x) >= 0; }); };
+    c.onchange = function () { F.fx = all.filter(function (x) { return x === k ? c.checked : F.fx.indexOf(x) >= 0; }); fxButtons(); };
     l.appendChild(c); l.appendChild(document.createTextNode(LBL[k] || k)); $('fxPick').appendChild(l);
   });
 }
@@ -405,19 +409,30 @@ function syncSliders() {
 }
 for (var q = 0; q < sliders.length; q++) sliders[q].oninput = function () {
   setP(this.getAttribute('data-p'), +this.value); this.nextElementSibling.textContent = (+this.value).toFixed(2);
-  // kaki tidak boleh lebih tinggi dari kepala, lengan berhenti di atas kaki
-  F.preset.arm.bot = F.preset.arm.mid; F.preset.arm.l2 = F.preset.arm.l1; F.preset.arm.r2 = F.preset.arm.r1;
+  var A = F.preset.arm; // ujung tangan minimal sepanjang lengan
+  if (A.bot < A.mid) A.bot = A.mid; if (A.l2 > A.l1) A.l2 = A.l1; if (A.r2 < A.r1) A.r2 = A.r1;
+  syncSliders();
   rebuild();
 };
 $('showCuts').onchange = rebuild;
 $('flip').onclick = function () { F.yaw = F.yaw ? 0 : Math.PI; rebuild(); };
 
 // Pratinjau memakai mesin yang sama persis dengan aplikasi (yf3d.js + parted.js)
-var rebuildT = null;
+var rebuildT = null, prevApi = null;
+// Tombol coba gerakan = gerakan yang dicentang (sama seperti yang muncul di aplikasi)
+function fxButtons() {
+  var fp = $('fxPlay'); fp.innerHTML = '';
+  if (!prevApi) return;
+  ['Idle'].concat(F.fx).forEach(function (k) {
+    var b = document.createElement('button'); b.textContent = LBL[k] || k;
+    b.onclick = function () { prevApi.play(k); var bs = fp.querySelectorAll('button'); for (var i = 0; i < bs.length; i++) bs[i].style.background = bs[i] === b ? '#1E3A6E' : ''; };
+    fp.appendChild(b);
+  });
+}
 function rebuild() {
   clearTimeout(rebuildT);
   rebuildT = setTimeout(function () {
-    if (yf) { yf.destroy(); yf = null; }
+    if (yf) { yf.destroy(); yf = null; } prevApi = null; $('fxPlay').innerHTML = '';
     var st = $('stMsg');
     if (!F.modelUrl || $('t-add').classList.contains('hide')) { st.textContent = 'Pilih model dulu'; st.classList.remove('hide'); return; }
     st.textContent = 'Memuat model…'; st.classList.remove('hide');
@@ -429,11 +444,7 @@ function rebuild() {
     yf = YF3D.create({ el: $('stage'), animal: 'g_prev', orbit: true, background: 0x0D1530, margin: 1.2, preserve: true,
       onError: function (m) { st.textContent = 'Model gagal dimuat: ' + m; st.classList.remove('hide'); },
       onReady: function (api) {
-        st.classList.add('hide');
-        var fp = $('fxPlay'); fp.innerHTML = '';
-        ['Idle'].concat(F.engine === 'parted' ? FX_PARTED : FX_WHOLE).forEach(function (k) {
-          var b = document.createElement('button'); b.textContent = LBL[k] || k; b.onclick = function () { api.play(k); }; fp.appendChild(b);
-        });
+        st.classList.add('hide'); prevApi = api; fxButtons();
       } });
   }, 350);
 }

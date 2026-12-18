@@ -29,7 +29,7 @@ var YF3D = (function () {
     sheep: { name: 'Domba', url: LOCAL + 'sheep.glb', yaw: 0, fx: ['Idle', 'Walk', 'Trot', 'Jump', 'Sound'], sound: 'Mbeeek!' },
     // Karakter rahasia (terbuka lewat menu Kode Gift)
     robot:  { name: 'Robot V1', builtin: 'parted', preset: 'robot', url: LOCAL + 'robot.glb', tex: LOCAL + 'robot_tex.jpg', secret: true, yaw: 0,
-              sound: 'Bip bup! 🤖', fx: ['Idle', 'Wave', 'Nod', 'Dance', 'Robo', 'Clap', 'Salute', 'Love', 'Fly', 'Shock', 'Sad', 'Sleep', 'Jump', 'Walk'] },
+              sound: 'Bip bup! 🤖', fx: ['Idle', 'Wave', 'Nod', 'Dance', 'Robo', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Clap', 'Salute', 'Love', 'Star', 'Fly', 'Shock', 'Sad', 'Angry', 'Sleep', 'Jump', 'Walk'] },
     nala:   { name: 'Nala', builtin: 'chibi', kind: 'nala', secret: true, yaw: 0, sound: 'Haii! 💗',
               fx: ['Idle', 'Wave', 'Walk', 'Run', 'Jump', 'Dance', 'Selfie', 'Clap', 'Shy', 'Hug', 'Sleep', 'Love'] },
     nabila: { name: 'Nabila', builtin: 'chibi', kind: 'nabila', secret: true, yaw: 0, sound: 'Hehe 🌸',
@@ -51,15 +51,15 @@ var YF3D = (function () {
                  Jump: 'Lompat', Eat: 'Makan', Look: 'Mengintai', Sound: 'Bersuara', Attack: 'Menyerang',
                  Wave: 'Melambai', Dance: 'Menari', Selfie: 'Selfie', Clap: 'Tepuk tangan', Shy: 'Malu', Hug: 'Peluk',
                  Sleep: 'Tidur', Love: 'Kirim cinta', Thumb: '👍 Jempol', Pout: '😗 Cemberut', Rose: '🌹 Kasih mawar',
-                 Nod: '🙂 Mengangguk', Salute: '🫡 Hormat', Shock: '😲 Kaget', Sad: '😢 Sedih', Fly: '🚀 Terbang', Robo: '🤖 Joget robot' };
+                 Nod: '🙂 Mengangguk', Salute: '🫡 Hormat', Shock: '😲 Kaget', Sad: '😢 Sedih', Fly: '🚀 Terbang', Robo: '🤖 Joget robot', Spin: '🌀 Berputar', Bow: '🙇 Membungkuk', Cheer: '🙌 Sorak', Think: '🤔 Berpikir', Laugh: '😂 Tertawa', Kiss: '😘 Cium jauh', Angry: '😤 Ngambek', Star: '✨ Berkilau' };
   LABELS.Dance = LABELS.Dance || 'Menari';
   /** Nama aksi mesin chibi untuk tiap efek + lama aksi (detik, lalu kembali Diam). */
   var CHIBI_ACT = { Idle: 'idle', Walk: 'walk', Trot: 'walk', Run: 'run', Jump: 'jump', Wave: 'wave', Dance: 'dance',
                     Selfie: 'selfie', Clap: 'clap', Shy: 'shy', Hug: 'hug', Sleep: 'sleep', Love: 'love', Thumb: 'thumb',
                     Pout: 'pout', Look: 'look', Rose: 'rose', Sound: 'wave', Meow: 'wave',
-                    Nod: 'nod', Salute: 'salute', Shock: 'shock', Sad: 'sad', Fly: 'fly', Robo: 'robo' };
+                    Nod: 'nod', Salute: 'salute', Shock: 'shock', Sad: 'sad', Fly: 'fly', Robo: 'robo', Spin: 'spin', Bow: 'bow', Cheer: 'cheer', Think: 'think', Laugh: 'laugh', Kiss: 'kiss', Angry: 'angry', Star: 'star' };
   var CHIBI_DUR = { wave: 2.6, jump: 3.3, love: 2.6, selfie: 3.4, clap: 3, shy: 3.2, hug: 3.2, thumb: 2.6, pout: 3, look: 3.5, rose: 3.8,
-                    nod: 2.2, salute: 2.8, shock: 2.2, sad: 4, fly: 5, robo: 5 };
+                    nod: 2.2, salute: 2.8, shock: 2.2, sad: 4, fly: 5, robo: 5, spin: 2, bow: 2.6, cheer: 3, think: 3.5, laugh: 3, kiss: 2.6, angry: 3, star: 2.6 };
   var CREDITS = 'Robot V1: model VNXY 3D Studio · Nala & Nabila: dibuat Your Friends · Hewan ternak, anjing, serigala, rusa, banteng, rubah: Quaternius (CC0) · Bebek: dibuat Your Friends · ' +
                 'Kucing: “Orange Tabby” vinish.dev (CC BY 4.0) · three.js (MIT)';
 
@@ -254,7 +254,8 @@ var YF3D = (function () {
       var center = box.getCenter(new THREE.Vector3());
       model.position.sub(center);
       hop.add(model);
-      if (anims && anims.length) {
+      // Model gift online: animasi bawaan GLB (nama klipnya bebas) diabaikan, pakai gerak buatan yang sesuai tombol
+      if (anims && anims.length && !info.soft) {
         mixer = new THREE.AnimationMixer(model);
         anims.forEach(function (clip) { actions[clip.name] = mixer.clipAction(clip); });
       }
@@ -305,6 +306,18 @@ var YF3D = (function () {
     });
     }
 
+    // Emoji melayang untuk model utuh (gift online & hewan tanpa mesin chibi)
+    var floaters = [], lastEmit = 0;
+    var EMO = { Love: '💗', Sleep: '💤', Dance: '🎵', Kiss: '😘', Laugh: '😂', Angry: '💢', Star: '✨', Think: '❓', Cheer: '🎉', Wave: '👋' };
+    function emitEmoji(txt) {
+      if (!size) return;
+      var c = document.createElement('canvas'); c.width = c.height = 96; var g = c.getContext('2d');
+      g.font = '72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 48, 54);
+      var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+      var s0 = size.y * 0.16; sp.scale.set(s0, s0, 1);
+      sp.position.set((Math.random() - 0.5) * size.x * 0.8, size.y * 0.3, size.z * 0.3);
+      sp.userData = { t: 0, vx: (Math.random() - 0.5) * size.y * 0.15 }; root.add(sp); floaters.push(sp);
+    }
     var clock = new THREE.Clock(), t = 0, alive = true;
     function frame() {
       if (!alive) return;
@@ -385,6 +398,28 @@ var YF3D = (function () {
         if (spd) { // jalan bergoyang khas bebek
           hop.rotation.z = Math.sin(t * spd) * 0.16;
           hop.position.y += Math.abs(Math.sin(t * spd)) * h * 0.04;
+        } else if (state.fx === 'Spin') { // berputar sekali lalu diam
+          hop.rotation.y = Math.min(1, (now - state.fxAt) / 1600) * Math.PI * 2;
+          hop.position.y += Math.sin(Math.min(1, (now - state.fxAt) / 1600) * Math.PI) * h * 0.08;
+        } else if (state.fx === 'Bow') { // membungkuk hormat
+          hop.rotation.x = Math.sin(Math.min(1, (now - state.fxAt) / 2400) * Math.PI) * 0.45;
+        } else if (state.fx === 'Cheer') { // melompat-lompat gembira
+          var chh = Math.abs(Math.sin(t * 7)); hop.position.y += chh * h * 0.12; hop.scale.y = 1 + (1 - chh) * 0.04;
+        } else if (state.fx === 'Laugh') { // terguncang tertawa
+          hop.position.y += Math.abs(Math.sin(t * 22)) * h * 0.015; hop.rotation.x = -0.08; hop.rotation.z = Math.sin(t * 22) * 0.03;
+        } else if (state.fx === 'Angry') { // ngambek, bergetar
+          hop.position.x = Math.sin(t * 35) * h * 0.006; hop.rotation.y = Math.sin(t * 2) * 0.5; hop.scale.set(1.04, 0.97, 1.04);
+        } else if (state.fx === 'Think') { // memiringkan badan, berpikir
+          hop.rotation.z = 0.12 + Math.sin(t * 1.5) * 0.03;
+        } else if (state.fx === 'Kiss' || state.fx === 'Star') { // condong lalu bersinar
+          hop.rotation.x = -0.08; hop.scale.setScalar(1 + Math.abs(Math.sin(t * 5)) * 0.03);
+        } else if (state.fx === 'Wave') { // menyapa: miring kiri-kanan sambil memantul kecil
+          hop.rotation.z = Math.sin(t * 8) * 0.12; hop.position.y += Math.abs(Math.sin(t * 8)) * h * 0.02;
+        } else if (state.fx === 'Love') { // berdebar
+          var hb = Math.pow(Math.abs(Math.sin(t * 4)), 6); hop.scale.set(1 + hb * 0.06, 1 + hb * 0.06, 1 + hb * 0.06);
+          hop.rotation.z = Math.sin(t * 2) * 0.06;
+        } else if (state.fx === 'Sleep') { // terkantuk-kantuk
+          hop.rotation.z = 0.18 + Math.sin(t * 1.2) * 0.03; hop.rotation.x = 0.08; hop.scale.y = 1 + Math.sin(t * 1.3) * 0.015;
         } else if (state.fx === 'Dance') { // goyang ke kiri-kanan sambil memantul
           var dz = Math.sin(t * 6);
           hop.rotation.z = dz * 0.14; hop.rotation.y = Math.sin(t * 3) * 0.35;
@@ -393,6 +428,15 @@ var YF3D = (function () {
           hop.scale.y = 1 + Math.sin(t * 2.2) * 0.02; // bernapas
           hop.rotation.x = state.fx === 'Sound' ? -Math.abs(Math.sin(t * 18)) * 0.12 : 0;
         }
+      }
+      if (!chibi && EMO[state.fx] && t - lastEmit > (state.fx === 'Star' ? 0.3 : 0.7)) { lastEmit = t; emitEmoji(EMO[state.fx]); }
+      // efek gift berakhir sendiri (kecuali gerak terus-menerus)
+      if (!chibi && CHIBI_DUR[CHIBI_ACT[state.fx]] && ['Spin', 'Bow', 'Kiss', 'Star', 'Cheer', 'Think', 'Laugh', 'Angry'].indexOf(state.fx) >= 0 &&
+          now - state.fxAt > CHIBI_DUR[CHIBI_ACT[state.fx]] * 1000) state.fx = 'Idle';
+      for (var fi = floaters.length - 1; fi >= 0; fi--) {
+        var fo = floaters[fi], u = fo.userData; u.t += dt;
+        fo.position.y += dt * (size ? size.y * 0.35 : 0.5); fo.position.x += u.vx * dt; fo.material.opacity = Math.max(0, 1 - u.t / 1.6);
+        if (u.t > 1.6) { root.remove(fo); floaters.splice(fi, 1); }
       }
       if (orbit) orbit.update();
       renderer.render(scene, camera);
