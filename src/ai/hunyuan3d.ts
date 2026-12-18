@@ -33,6 +33,12 @@ function explain(raw: string): AiError {
       'quota',
     );
   }
+  if (/No such file or directory/i.test(msg) && /gradio_cache|white_mesh/i.test(msg)) {
+    return new AiError(
+      'Server Hugging Face sedang bermasalah: model sudah diproses, tetapi file hasilnya hilang di server mereka sebelum dikirim. Ini bukan kesalahan foto atau aplikasi, dan biasanya hanya sesekali. Tekan Generate 3D sekali lagi (catatan: percobaan ini tetap memakai kuota GPU harian). (Pesan asli: ' + msg + ')',
+      'busy',
+    );
+  }
   if (/no gpu|gpu.*(busy|available)|queue is full|too many/i.test(msg)) {
     return new AiError('GPU gratis sedang penuh. Coba lagi beberapa menit lagi. (Pesan asli: ' + msg + ')', 'busy');
   }
