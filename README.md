@@ -11,10 +11,10 @@ Personal browser-based workspace for preparing character references and viewing 
 - Rigging, animation, and cloud AI are explicitly marked as not connected / coming soon.
 
 ## Development
-`npm install` then `npm run dev`.
+Run `npm install` then `npm run dev`.
 
 ## Cloudflare Pages
-- Framework preset: Vite
+- Framework preset: React (Vite)
 - Build command: `npm run build`
 - Build output directory: `dist`
 
