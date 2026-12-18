@@ -47,6 +47,8 @@ export default function App() {
   const [aiModel, setAiModel] = useState<{ projectId: string; url: string; name: string; textured: boolean } | null>(null);
   const [coloring, setColoring] = useState(false);
   const rawModels = useRef<Record<string, Blob>>({});
+  const refImages = useRef<Record<string, Blob>>({});
+  const importedFile = useRef<File | null>(null);
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
   const abortGen = useRef<AbortController | null>(null);
   const keepNotice = useRef(false);
@@ -158,7 +160,7 @@ export default function App() {
     setNotice('Menempelkan warna dari gambar ke model…');
     try {
       const raw = rawModels.current[id] ?? (await getModel(id));
-      const img = (file && selected?.id === id ? file : undefined) ?? (await getImage(id));
+      const img = refImages.current[id] ?? (file && selected?.id === id ? file : undefined) ?? (await getImage(id));
       if (!raw) throw new Error('model asli tidak ditemukan di browser ini');
       if (!img) throw new Error('gambar referensi tidak ditemukan di browser ini');
       rawModels.current[id] = raw;
@@ -229,9 +231,41 @@ export default function App() {
     if (lastModelUrl.current) URL.revokeObjectURL(lastModelUrl.current);
     const url = URL.createObjectURL(f);
     lastModelUrl.current = url;
+    importedFile.current = f;
+    setAiModel(null);
     setModelInfo(null);
     setViewerSource({ kind: 'url', url, name: f.name });
     setNotice(`Memuat ${f.name} ke viewer…`);
+  };
+
+  /** Color an imported GLB (e.g. made in Google Colab) with a reference photo and keep both as a project. */
+  const colorizeImported = async (img: File) => {
+    const glb = importedFile.current;
+    if (!glb || coloring) return;
+    if (!img.type.startsWith('image/')) { setNotice('Pilih file gambar JPG, PNG, atau WEBP sebagai referensi warna.'); return; }
+    setColoring(true);
+    setNotice('Menempelkan warna dari gambar ke model hasil import…');
+    try {
+      const colored = await projectImageOntoModel(glb, img);
+      const id = crypto.randomUUID();
+      let stored = true;
+      try { await putImage(id, img); await putModel(id, glb); await putTextured(id, colored); } catch { stored = false; }
+      rawModels.current[id] = glb;
+      refImages.current[id] = img;
+      const imgUrl = URL.createObjectURL(img);
+      const project: Project = { id, name: img.name, image: stored ? '' : imgUrl, created: new Date().toLocaleDateString('id-ID'), stored, hasModel: stored, hasTexture: stored };
+      setImageUrls((v) => ({ ...v, [id]: imgUrl }));
+      setProjects((v) => [project, ...v]);
+      setSelected(project);
+      importedFile.current = null;
+      keepNotice.current = true;
+      showModel(id, colored, baseName(img.name) + '-3d-warna.glb', true);
+      setNotice(`Model hasil import diwarnai dari "${img.name}"${stored ? ' dan disimpan ke My Characters' : ' (gagal disimpan permanen — unduh file GLB-nya)'}. Tampak depan mengikuti gambar; belakang dan samping hanya perkiraan. Jika gambar tampak di sisi belakang, tekan "Balik arah warna".`);
+    } catch (e) {
+      setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
+    } finally {
+      setColoring(false);
+    }
   };
 
   const onModelInfo = (info: ModelInfo | null) => {
@@ -249,7 +283,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.3</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.4</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
@@ -315,6 +349,12 @@ export default function App() {
             {viewerSource && <button className="import-glb" onClick={() => { setViewerSource(null); setModelInfo(null); setNotice('Viewer dikosongkan.'); }}><Eraser size={15} /> Clear viewer</button>}
           </div>
           {aiModel && viewerSource?.kind === 'url' && viewerSource.url === aiModel.url && colorTools}
+          {viewerSource?.kind === 'url' && (!aiModel || viewerSource.url !== aiModel.url) && <div className="viewer-actions">
+            {coloring
+              ? <span className="import-glb"><Loader2 size={15} className="spin" /> Memproses warna…</span>
+              : <label className="import-glb"><Palette size={15} /> Warnai dari gambar…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) colorizeImported(f); e.target.value = ''; }} /></label>}
+            <span className="hint-text">Pilih foto yang sama dengan yang dipakai untuk membuat model ini (PNG tanpa background paling bagus).</span>
+          </div>}
           {viewerSource?.kind === 'sample' && <p className="hint-text">Model uji adalah manekin sederhana buatan kode untuk menguji viewer — bukan hasil AI.</p>}
           {modelInfo && <div className="model-info">
             <div><span>MODEL</span><b>{modelInfo.name}</b></div>
