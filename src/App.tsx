@@ -292,7 +292,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.5</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.6</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
@@ -372,7 +372,7 @@ export default function App() {
             <div><span>VERTICES</span><b>{fmt(modelInfo.vertices)}</b></div>
             <div><span>MATERIALS</span><b>{fmt(modelInfo.materials)}</b></div>
             <div><span>SKELETON</span><b>{modelInfo.skinned ? `Ya · ${modelInfo.bones} bone` : 'Tidak ada'}</b></div>
-            <div><span>ANIMATIONS</span><b>{modelInfo.animations.length || 'Tidak ada'}</b></div>
+            <div><span>ANIMATIONS</span><b>{modelInfo.animations.length || 'Tidak ada'}{modelInfo.lightAnimations ? ` + ${modelInfo.lightAnimations} ringan` : ''}</b></div>
             <div><span>SIZE (X·Y·Z)</span><b>{modelInfo.size.map((v) => v.toFixed(2)).join(' · ')}</b></div>
           </div>}
           {selected && <div className="selected-ref">

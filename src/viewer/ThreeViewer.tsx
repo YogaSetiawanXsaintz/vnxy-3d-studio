@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { RotateCcw, ZoomIn, ZoomOut, RefreshCw, Play, Pause, Grid3x3 } from 'lucide-react';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { buildLightClips } from './lightAnimations';
+import { RotateCcw, ZoomIn, ZoomOut, RefreshCw, Play, Pause, Grid3x3, Download, Loader2 } from 'lucide-react';
 import { buildTestMannequin } from './testModel';
 
 /** What the viewer should show. `url` = a GLB/GLTF file (object URL), `sample` = built-in test mannequin. */
@@ -18,6 +20,7 @@ export type ModelInfo = {
   bones: number;
   skinned: boolean;
   animations: string[];
+  lightAnimations: number;
   size: [number, number, number];
 };
 
@@ -40,6 +43,7 @@ type Core = {
   model?: THREE.Object3D;
   mixer?: THREE.AnimationMixer;
   clips: THREE.AnimationClip[];
+  restPose: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[];
   home: { position: THREE.Vector3; target: THREE.Vector3 };
 };
 
@@ -57,7 +61,7 @@ function disposeObject(obj: THREE.Object3D) {
   });
 }
 
-function describe(obj: THREE.Object3D, name: string, clips: THREE.AnimationClip[], size: THREE.Vector3): ModelInfo {
+function describe(obj: THREE.Object3D, name: string, clips: THREE.AnimationClip[], size: THREE.Vector3, lightCount = 0): ModelInfo {
   let meshes = 0, triangles = 0, vertices = 0, bones = 0, skinned = false;
   const materials = new Set<THREE.Material>();
   obj.traverse((child) => {
@@ -76,6 +80,7 @@ function describe(obj: THREE.Object3D, name: string, clips: THREE.AnimationClip[
   return {
     name, meshes, triangles: Math.round(triangles), vertices, materials: materials.size, bones, skinned,
     animations: clips.map((c, i) => c.name || `Animasi ${i + 1}`),
+    lightAnimations: lightCount,
     size: [size.x, size.y, size.z],
   };
 }
@@ -90,6 +95,7 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
   const [clipIndex, setClipIndex] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [hasModel, setHasModel] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   // Keep latest callbacks without re-running effects.
   const cb = useRef({ onInfo, onError });
@@ -148,7 +154,7 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
     controls.update();
 
     const c: Core = {
-      renderer, scene, camera, controls, grid, placeholder, clock: new THREE.Clock(), clips: [],
+      renderer, scene, camera, controls, grid, placeholder, clock: new THREE.Clock(), clips: [], restPose: [],
       home: { position: camera.position.clone(), target: controls.target.clone() },
     };
     core.current = c;
@@ -197,6 +203,7 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
       c.mixer?.stopAllAction();
       c.mixer = undefined;
       c.clips = [];
+      c.restPose = [];
       if (c.model) {
         c.scene.remove(c.model);
         disposeObject(c.model);
@@ -241,16 +248,25 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
       c.home = { position: c.camera.position.clone(), target: c.controls.target.clone() };
       c.grid.scale.setScalar(Math.max(maxDim / 3, 0.01));
 
-      if (clips.length) {
+      // Remember the rest pose of every bone, so switching clips never keeps leftovers of the previous one.
+      obj.traverse((o) => {
+        if ((o as THREE.Bone).isBone) c.restPose.push({ o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() });
+      });
+      // Gentle procedural clips for humanoid (Mixamo-style) rigs.
+      const hasVnxy = clips.some((cl) => cl.name.startsWith('VNXY '));
+      const light = c.restPose.length && !hasVnxy ? buildLightClips(obj) : [];
+      const all = [...clips, ...light.map((l) => l.clip)];
+      const names = [...clips.map((cl, i) => cl.name || `Animasi ${i + 1}`), ...light.map((l) => l.label)];
+      if (all.length) {
         c.mixer = new THREE.AnimationMixer(obj);
-        c.clips = clips;
-        c.mixer.clipAction(clips[0]).play();
+        c.clips = all;
+        c.mixer.clipAction(all[0]).play();
       }
-      setClipNames(clips.map((cl, i) => cl.name || `Animasi ${i + 1}`));
+      setClipNames(names);
       setClipIndex(0);
       setPlaying(true);
       setHasModel(true);
-      cb.current.onInfo?.(describe(obj, name, clips, size));
+      cb.current.onInfo?.(describe(obj, name, clips, size, light.length));
     };
 
     if (!source) {
@@ -318,10 +334,14 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
     c.controls.update();
     c.controls.enableDamping = true;
   };
+  const restore = (c: Core) => {
+    for (const r of c.restPose) { r.o.position.copy(r.p); r.o.quaternion.copy(r.q); r.o.scale.copy(r.s); }
+  };
   const selectClip = (i: number) => {
     const c = core.current;
     if (!c?.mixer || !c.clips[i]) return;
     c.mixer.stopAllAction();
+    restore(c);
     c.mixer.clipAction(c.clips[i]).reset().play();
     c.mixer.timeScale = 1;
     setClipIndex(i);
@@ -333,6 +353,30 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
     const next = !playing;
     c.mixer.timeScale = next ? 1 : 0;
     setPlaying(next);
+  };
+
+  const exportAnimated = async () => {
+    const c = core.current;
+    if (!c?.model || exporting) return;
+    setExporting(true);
+    const wasPlaying = playing;
+    try {
+      c.mixer?.stopAllAction();
+      restore(c);
+      const pos = c.model.position.clone();
+      c.model.position.set(0, 0, 0); // export in the model's own coordinates
+      const out = await new GLTFExporter().parseAsync(c.model, { binary: true, animations: c.clips });
+      c.model.position.copy(pos);
+      const url = URL.createObjectURL(new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = 'vnxy-animasi.glb'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      cb.current.onError?.('Gagal mengekspor GLB beranimasi: ' + ((e as Error)?.message || String(e)));
+    } finally {
+      if (c.mixer && c.clips[clipIndex]) { c.mixer.clipAction(c.clips[clipIndex]).reset().play(); c.mixer.timeScale = wasPlaying ? 1 : 0; }
+      setExporting(false);
+    }
   };
 
   return (
@@ -357,7 +401,8 @@ export default function ThreeViewer({ source, large, label = 'VNXY · 3D SCENE',
           <select value={clipIndex} onChange={(e) => selectClip(Number(e.target.value))}>
             {clipNames.map((n, i) => <option key={i} value={i}>{n}</option>)}
           </select>
-          <small>Animasi bawaan file GLB</small>
+          <small>Animasi bawaan file + animasi ringan VNXY</small>
+          <button onClick={exportAnimated} disabled={exporting} title="Unduh GLB beserta semua animasi" aria-label="Unduh GLB beserta animasi">{exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}</button>
         </div>
       )}
     </div>
