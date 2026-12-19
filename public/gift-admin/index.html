@@ -42,8 +42,8 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 .small{font-size:11.5px;color:var(--muted)}
 .msg{min-height:20px;font-size:13px;margin-top:8px}
 .msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
-#stage{height:330px;border-radius:14px;overflow:hidden;background:#0D1530;position:relative;touch-action:none}
-#stage .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:20px;pointer-events:none}
+#stage,#fxStage{height:330px;border-radius:14px;overflow:hidden;background:#0D1530;position:relative;touch-action:none}
+#stage .st,#fxStage .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:20px;pointer-events:none}
 .fxrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .fxrow button{border:1px solid #3E5A9E;background:#13204A;color:var(--text);border-radius:16px;padding:6px 10px;font-size:12px;cursor:pointer}
 .chk{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
@@ -54,6 +54,16 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 .seg button.on{background:#1E3A6E;color:var(--text);font-weight:700}
 .sl{display:grid;grid-template-columns:120px 1fr 44px;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
 .sl input{margin:0;padding:0}
+.tpls{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+.tpls button{border:1px solid var(--line);background:#13204A;color:var(--text);border-radius:12px;padding:8px 4px;font-size:12px;cursor:pointer;line-height:1.3}
+.tpls button span{display:block;font-size:20px}.tpls button.on{border-color:var(--acc);background:#0E2E4A;box-shadow:0 0 0 1px var(--acc) inset}
+#jed{position:relative;height:340px;border-radius:14px;overflow:hidden;background:#0A1030;margin-top:8px;touch-action:none}
+#jcv{width:100%;height:100%;display:block}
+#jed .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;pointer-events:none}
+.jm{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#fff;border:3px solid #00222A;box-shadow:0 0 0 2px #00E5FF;cursor:grab;touch-action:none;z-index:2}
+.jm.drag{background:#00E5FF}
+.jm b{position:absolute;left:24px;top:0;white-space:nowrap;font-size:11px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-weight:600;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:11.5px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 .hide{display:none!important}
 .lock{text-align:center;padding:26px 12px}
 .lock .big{font-size:44px}
@@ -76,7 +86,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 
   <!-- ===== Panel ===== -->
   <div id="panel" class="hide">
-    <div class="tabs"><button data-t="list" class="on">🎁 Gift</button><button data-t="add">➕ Tambah</button><button data-t="log">📊 Riwayat</button><button data-t="key">🔑 Kunci</button></div>
+    <div class="tabs"><button data-t="list" class="on">🎁 Gift</button><button data-t="add">➕ Tambah</button><button data-t="fx">✨ Efek</button><button data-t="log">📊 Riwayat</button><button data-t="key">🔑 Kunci</button></div>
 
     <div id="t-list">
       <div class="card"><div id="glist" class="small">Memuat…</div></div>
@@ -94,22 +104,19 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
         <label>Tekstur terpisah (opsional, untuk GLB tanpa warna)</label>
         <input id="tex" type="file" accept="image/jpeg,image/png,image/webp">
 
-        <label>2 · Cara bergerak</label>
-        <div class="seg" id="engSeg"><button data-e="whole" class="on">Badan utuh</button><button data-e="blob">Tanpa lengan/kaki</button><button data-e="parted">Dipotong: kepala, lengan, kaki</button></div>
-        <div class="hint" id="engHint">Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.</div>
-        <div id="cuts" class="hide">
-          <div class="hint">Atur garis potong sampai warnanya pas: <span style="color:#ff5c8a">kepala</span>, <span style="color:#4da3ff">badan</span>, <span style="color:#ffc83d">lengan kiri</span>, <span style="color:#39d98a">lengan kanan</span>, <span style="color:#b266ff">kaki</span>.</div>
-          <div class="sl">Bawah kepala<input type="range" min="0.1" max="0.7" step="0.005" data-p="headBottom"><span></span></div>
-          <div class="sl">Atas kaki<input type="range" min="0.4" max="0.95" step="0.005" data-p="legTop"><span></span></div>
-          <div class="sl">Lengan mulai<input type="range" min="0.1" max="0.8" step="0.005" data-p="arm.top"><span></span></div>
-          <div class="sl">Lengan sampai<input type="range" min="0.3" max="1" step="0.005" data-p="arm.mid"><span></span></div>
-          <div class="sl">Batas lengan kiri<input type="range" min="0.05" max="0.48" step="0.005" data-p="arm.l1"><span></span></div>
-          <div class="sl">Batas lengan kanan<input type="range" min="0.52" max="0.95" step="0.005" data-p="arm.r1"><span></span></div>
-          <div class="hint">Kalau tangan menjuntai lebih jauh dari bahu (pose A), atur bagian ujung tangan:</div>
-          <div class="sl">Ujung tangan sampai<input type="range" min="0.3" max="1" step="0.005" data-p="arm.bot"><span></span></div>
-          <div class="sl">Ujung tangan kiri<input type="range" min="0.02" max="0.48" step="0.005" data-p="arm.l2"><span></span></div>
-          <div class="sl">Ujung tangan kanan<input type="range" min="0.52" max="0.98" step="0.005" data-p="arm.r2"><span></span></div>
-          <div class="chk"><label><input type="checkbox" id="showCuts" checked> Tampilkan warna potongan</label></div>
+        <label>2 · Bentuk tubuh</label>
+        <div class="tpls" id="tpls"></div>
+        <div class="hint" id="engHint"></div>
+        <div id="jointBox" class="hide">
+          <div class="seg" id="viewSeg" style="margin-top:8px"><button data-v="front">Tampak depan</button><button data-v="side">Tampak samping</button></div>
+          <div class="hint">Geser tiap titik ke sambungan karakter (tempat bagian itu berputar). Warna = bagian yang ikut bergerak.</div>
+          <div id="jed"><canvas id="jcv"></canvas><div id="jmk"></div><div class="st" id="jMsg">Pilih model dulu</div></div>
+          <div class="legend" id="jleg"></div>
+          <div id="ekorOpts" class="hide">
+            <div class="sl">Lebar badan<input type="range" min="0.08" max="0.45" step="0.005" id="bodyW"><span></span></div>
+            <div class="sl">Kedalaman ekor<input type="range" min="0" max="0.7" step="0.01" id="tailDepth"><span></span></div>
+            <div class="hint">Lebar badan: di luar batas ini dianggap ekor/sayap. Kedalaman: bagian di belakang badan dianggap ekor.</div>
+          </div>
         </div>
 
         <label>3 · Pratinjau (geser untuk memutar)</label>
@@ -138,6 +145,47 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
       </div>
     </div>
 
+    <div id="t-fx" class="hide">
+      <div class="card">
+        <b>Resep efek</b>
+        <div class="hint">Efek tampil di tab ✨ Efek aplikasi (lingkaran karakter & menu Pilih 3D) untuk semua karakter 3D, tanpa update APK.</div>
+        <div id="fxList" class="small" style="margin-top:6px">Memuat…</div>
+        <button class="btn2 full" id="fxNew" style="margin-top:8px">＋ Resep baru</button>
+      </div>
+      <div class="card">
+        <b id="fxTitle">Resep baru</b>
+        <div class="seg" id="fxModelSeg" style="margin-top:8px"><button data-m="dummy" class="on">Karakter contoh</button><button data-m="form">Model dari tab Tambah</button></div>
+        <div id="fxStage" style="margin-top:8px"><div class="st" id="fxMsg">Memuat…</div></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div><label>Nama efek</label><input id="xName" maxlength="20" value="Efek baru"></div>
+          <div><label>Ikon tombol</label><input id="xIcon" maxlength="8" value="✨"></div>
+          <div><label>Partikel</label><select id="xType"><option value="orb">Bola cahaya</option><option value="emoji">Emoji</option></select></div>
+          <div id="xColorBox"><label>Warna cahaya</label><input id="xColor" type="color" value="#3d8bff" style="height:42px;padding:3px"></div>
+          <div id="xEmojiBox" class="hide"><label>Emoji partikel</label><input id="xEmoji" maxlength="8" value="💗"></div>
+        </div>
+        <label>Pola gerak partikel</label>
+        <select id="xPattern">
+          <option value="orbit">Mengorbit karakter</option><option value="rise">Naik dari bawah</option><option value="rain">Turun seperti hujan</option>
+          <option value="burst">Meledak dari tengah</option><option value="spiral">Spiral naik</option><option value="halo">Lingkaran di atas kepala</option>
+          <option value="firefly">Kunang-kunang beterbangan</option><option value="bubble">Gelembung naik bergoyang</option><option value="confetti">Konfeti (meledak lalu jatuh)</option>
+          <option value="leaf">Gugur melayang-layang</option><option value="meteor">Meteor miring berekor</option><option value="vortex">Pusaran tersedot ke tengah</option>
+          <option value="shock">Gelombang kejut di lantai</option><option value="lightning">Kilat menyambar</option><option value="rainbow">Pelangi di belakang</option>
+          <option value="heart">Satu bentuk besar berdenyut</option>
+        </select>
+        <div class="chk"><label><input type="checkbox" id="xMulti"> Warna-warni (pelangi)</label><label><input type="checkbox" id="xGlow"> Cahaya berdenyut di badan</label></div>
+        <div class="sl">Jumlah<input type="range" id="xCount" min="1" max="30" step="1"><span></span></div>
+        <div class="sl">Ukuran<input type="range" id="xSize" min="6" max="40" step="1"><span></span></div>
+        <div class="sl">Kecepatan<input type="range" id="xSpeed" min="1" max="10" step="1"><span></span></div>
+        <div class="sl">Lama (detik)<input type="range" id="xDur" min="1" max="10" step="1"><span></span></div>
+        <label>Gerakan badan</label><select id="xMove"></select>
+        <div class="hint">Gerakan ikut dimainkan bila karakter punya gerakan itu; kalau tidak, karakter diam sambil efeknya tampil.</div>
+        <button class="btn2 full" id="xPlay" style="margin-top:10px">▶ Putar ulang</button>
+        <button class="btn full" id="xSave" style="margin-top:8px">Simpan resep</button>
+        <button class="btn2 bad full hide" id="xDel" style="margin-top:8px">Hapus resep ini</button>
+        <div id="xMsg" class="msg"></div>
+      </div>
+    </div>
+
     <div id="t-log" class="hide"><div class="card" id="logBox">Memuat…</div></div>
 
     <div id="t-key" class="hide">
@@ -158,6 +206,8 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 <script src="lib/OrbitControls.js"></script>
 <script src="lib/GLTFLoader.js"></script>
 <script src="lib/parted.js"></script>
+<script src="lib/rig.js"></script>
+<script src="lib/fxr.js"></script>
 <script src="lib/yf3d.js"></script>
 <script>
 (function () {
@@ -226,10 +276,11 @@ $('logout').onclick = function () { signOut(); };
 var tabBtns = document.querySelectorAll('.tabs button');
 function showTab(t) {
   for (var i = 0; i < tabBtns.length; i++) tabBtns[i].classList.toggle('on', tabBtns[i].getAttribute('data-t') === t);
-  ['list', 'add', 'log', 'key'].forEach(function (k) { $('t-' + k).classList.toggle('hide', k !== t); });
+  ['list', 'add', 'fx', 'log', 'key'].forEach(function (k) { $('t-' + k).classList.toggle('hide', k !== t); });
+  if (t === 'fx') loadFx(); else if (fxYf) { fxYf.destroy(); fxYf = null; fxApi = null; }
   if (t === 'list') loadList();
   if (t === 'log') loadLog();
-  if (t === 'add') { if (!F.editId && !F.modelUrl) resetForm(); refreshMine(); setTimeout(rebuild, 50); }
+  if (t === 'add') { if (!F.editId && !F.modelUrl) resetForm(); refreshMine(); setTimeout(rebuild, 50); setTimeout(loadEditor, 80); }
   if (t !== 'add' && yf) { yf.destroy(); yf = null; $('stMsg').classList.remove('hide'); }
 }
 for (var i = 0; i < tabBtns.length; i++) tabBtns[i].onclick = function () { showTab(this.getAttribute('data-t')); };
@@ -298,31 +349,33 @@ $('kgo').onclick = function () {
 var DEF_PRESET = { headBottom: 0.33, legTop: 0.62, arm: { top: 0.36, mid: 0.62, bot: 0.62, l1: 0.28, r1: 0.72, l2: 0.28, r2: 0.72 } };
 var F = {}, yf = null, modelObjUrl = null, texObjUrl = null;
 function resetForm() {
-  F = { editId: null, folder: null, key: rnd(4), engine: 'whole', preset: JSON.parse(JSON.stringify(DEF_PRESET)), yaw: 0,
-        fx: FX_WHOLE.slice(), modelBlob: null, modelUrl: null, oldChar: null, texBlob: null, texUrl: null };
+  F = { editId: null, folder: null, key: rnd(4), tpl: 'figur', joints: {}, views: {}, bodyW: 0.28, tailDepth: 0.3, yaw: 0,
+        fx: [], modelBlob: null, modelUrl: null, oldChar: null, texBlob: null, texUrl: null };
   ['cname', 'csound', 'gtitle', 'gletter', 'gcode', 'gmax', 'gexp', 'glb', 'tex'].forEach(function (k) { $(k).value = ''; });
   $('gactive').checked = true; $('ftitle').textContent = 'Gift baru'; $('codeKeep').classList.add('hide');
   $('cancelEdit').classList.add('hide'); $('keepModel').classList.add('hide'); say($('smsg'), '');
-  setEngine('whole'); syncSliders();
+  setTpl('figur');
 }
 function editGift(g) {
   var c = g.chars[0] || {};
   resetForm();
-  F.editId = g.id; F.folder = g.folder; F.key = c.key; F.engine = c.engine || 'whole'; F.yaw = +c.yaw || 0;
-  // mode "tanpa lengan/kaki" disimpan sebagai model utuh; dikenali dari gerakannya
-  if (F.engine === 'whole' && (c.fx || []).some(function (k) { return ['Bounce', 'Jelly', 'Float', 'Roll', 'Peek', 'Flip'].indexOf(k) >= 0; })) F.engine = 'blob';
-  F.preset = c.preset ? JSON.parse(JSON.stringify(c.preset)) : JSON.parse(JSON.stringify(DEF_PRESET));
-  if (!F.preset.arm) F.preset.arm = JSON.parse(JSON.stringify(DEF_PRESET.arm));
+  F.editId = g.id; F.folder = g.folder; F.key = c.key; F.yaw = +c.yaw || 0;
+  // kenali templat dari data karakter
+  if (c.engine === 'rig' && c.rig && TPLS[c.rig.template]) {
+    F.tpl = c.rig.template; F.joints[F.tpl] = copyJ(c.rig.joints || TPLS[F.tpl].joints); F.views[F.tpl] = c.rig.view || TPLS[F.tpl].view;
+    if (c.rig.bodyW != null) F.bodyW = +c.rig.bodyW; if (c.rig.tailDepth != null) F.tailDepth = +c.rig.tailDepth;
+  } else if (c.engine === 'parted') { F.tpl = 'figur'; F.joints.figur = presetToJoints(c.preset || DEF_PRESET); }
+  else F.tpl = 'blob';
   F.fx = (c.fx || []).filter(function (k) { return k !== 'Idle'; }); F.oldChar = c;
   F.modelUrl = pub(g.folder, c.model); F.texUrl = c.tex ? pub(g.folder, c.tex) : null;
   $('cname').value = c.name || ''; $('csound').value = c.sound || ''; $('gtitle').value = g.title; $('gletter').value = g.letter;
   $('gmax').value = g.max_devices || ''; $('gexp').value = g.expires_at ? g.expires_at.slice(0, 10) : ''; $('gactive').checked = g.active;
   $('ftitle').textContent = 'Edit: ' + g.title; $('codeKeep').classList.remove('hide'); $('cancelEdit').classList.remove('hide');
   $('keepModel').classList.remove('hide');
-  setEngine(F.engine, true); syncSliders();
+  setTpl(F.tpl, true);
   showTab('add');
 }
-$('cancelEdit').onclick = function () { resetForm(); setModel(null); };
+$('cancelEdit').onclick = function () { resetForm(); setModel(null); ED.url = null; };
 
 // Sumber model
 var srcBtns = $('srcSeg').querySelectorAll('button');
@@ -336,7 +389,7 @@ function setModel(blob) {
   modelObjUrl = blob ? URL.createObjectURL(blob) : null;
   F.modelBlob = blob; F.modelUrl = modelObjUrl || (F.oldChar ? pub(F.folder, F.oldChar.model) : null);
   $('keepModel').classList.toggle('hide', !!blob || !F.oldChar);
-  rebuild();
+  rebuild(); ED.url = null; loadEditor();
 }
 $('glb').onchange = function () {
   var f = this.files[0]; if (!f) return;
@@ -379,18 +432,54 @@ $('mine').onchange = function () {
   });
 };
 
-// Mesin gerak
-var engBtns = $('engSeg').querySelectorAll('button');
-function setEngine(e, keepFx) {
-  F.engine = e;
-  for (var j = 0; j < engBtns.length; j++) engBtns[j].classList.toggle('on', engBtns[j].getAttribute('data-e') === e);
-  $('cuts').classList.toggle('hide', e !== 'parted');
-  $('engHint').textContent = e === 'parted'
-    ? 'Model dipotong jadi kepala, badan, 2 lengan, 2 kaki lalu digerakkan (melambai, hormat, terbang, joget robot…). Cocok untuk figur berdiri tegak dengan lengan agak terpisah dari badan.'
-    : e === 'blob'
-    ? 'Untuk karakter tanpa lengan atau kaki: bola, jeli/slime, hantu, ikan, buah, boneka, benda. Badannya memantul gepeng-memanjang, bergoyang seperti agar-agar, melayang, berguling, salto, mengintip.'
-    : 'Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.';
-  var all = e === 'parted' ? FX_PARTED : e === 'blob' ? FX_BLOB : FX_WHOLE;
+// ---------- Bentuk tubuh (templat) ----------
+var TPLS = {
+  figur: { icon: '🧍', name: 'Manusia/figur', engine: 'parted', view: 'front',
+    hint: 'Untuk karakter berdiri tegak: chibi, robot, boneka. Kepala, 2 lengan, dan 2 kaki digerakkan.',
+    joints: { neck: [0.5, 0.33], shL: [0.28, 0.36], shR: [0.72, 0.36], handL: [0.28, 0.62], handR: [0.72, 0.62], hip: [0.5, 0.62] },
+    labels: { neck: 'leher', shL: 'bahu kiri', shR: 'bahu kanan', handL: 'ujung tangan kiri', handR: 'ujung tangan kanan', hip: 'pinggul' },
+    legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#ffc83d', 'lengan kiri'], ['#39d98a', 'lengan kanan'], ['#b266ff', 'kaki']] },
+  kaki4: { icon: '🐕', name: 'Hewan berkaki 4', engine: 'rig',
+    hint: 'Kucing, anjing, kuda, rubah biasa. Paling pas diatur dari tampak samping.',
+    labels: { neck: 'leher', front: 'bahu depan', back: 'pinggul belakang', tail: 'pangkal ekor' },
+    legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#b266ff', 'kaki depan'], ['#ff8a3d', 'kaki belakang'], ['#00e5ff', 'ekor']] },
+  ekor: { icon: '🦊', name: 'Berekor/bersayap', engine: 'rig',
+    hint: 'Rubah roh, burung, naga. Ekor atau sayap bergerak sebagai kipas; telinga bisa berkedut.',
+    labels: { neck: 'leher', tail: 'pangkal ekor/sayap', earL: 'telinga kiri', earR: 'telinga kanan' },
+    legend: [['#ff5c8a', 'kepala'], ['#ffd6f0', 'telinga'], ['#4da3ff', 'badan'], ['#00e5ff', 'ekor/sayap']] },
+  blob: { icon: '🟢', name: 'Tanpa lengan/kaki', engine: 'whole',
+    hint: 'Bola, slime, hantu, buah, benda. Seluruh badan memantul, bergoyang seperti jeli, melayang, berguling. Tidak perlu titik sendi.' },
+  ikan: { icon: '🐟', name: 'Ikan/ular', engine: 'rig',
+    hint: 'Ikan, ular, belut. Badan meliuk dari kepala ke ekor. Atur dari tampak samping.',
+    labels: { mid: 'badan tengah', tail: 'pangkal ekor' },
+    legend: [['#4da3ff', 'depan'], ['#7cf0c8', 'tengah'], ['#00e5ff', 'ekor']] },
+  benda: { icon: '🌻', name: 'Benda/tanaman', engine: 'rig',
+    hint: 'Bunga, mainan, lampu, pot. Batang bergoyang, bagian atas berputar atau mekar.',
+    labels: { stem: 'dasar batang', top: 'pangkal bagian atas' },
+    legend: [['#4da3ff', 'dasar'], ['#7cf0c8', 'batang'], ['#ff9ed2', 'bagian atas']] }
+};
+Object.keys(TPLS).forEach(function (k) { var R = window.YFRig.TEMPLATES[k]; if (R) { TPLS[k].joints = R.joints; TPLS[k].view = R.view; } });
+var FX_BLOB_ALL = FX_BLOB.concat(FX_WHOLE.filter(function (k) { return FX_BLOB.indexOf(k) < 0; }));
+function fxFor(t) { return t === 'figur' ? FX_PARTED : t === 'blob' ? FX_BLOB_ALL : window.YFRig.MOVES[t]; }
+function copyJ(j) { var o = {}; Object.keys(j).forEach(function (k) { o[k] = [j[k][0], j[k][1]]; }); return o; }
+(function () {
+  Object.keys(TPLS).forEach(function (k) {
+    var b = document.createElement('button'); b.dataset.t = k; b.innerHTML = '<span>' + TPLS[k].icon + '</span>' + TPLS[k].name;
+    b.onclick = function () { setTpl(k); rebuild(); loadEditor(); }; $('tpls').appendChild(b);
+  });
+})();
+function setTpl(t, keepFx) {
+  F.tpl = t; var T = TPLS[t];
+  $('tpls').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); });
+  $('engHint').textContent = T.hint;
+  if (!F.joints[t]) F.joints[t] = copyJ(T.joints);
+  if (!F.views[t]) F.views[t] = T.view || 'front';
+  $('jointBox').classList.toggle('hide', t === 'blob');
+  $('viewSeg').classList.toggle('hide', T.engine !== 'rig');
+  $('viewSeg').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === F.views[t]); });
+  $('ekorOpts').classList.toggle('hide', t !== 'ekor');
+  $('jleg').innerHTML = (T.legend || []).map(function (l) { return '<span><i style="background:' + l[0] + '"></i>' + l[1] + '</span>'; }).join('');
+  var all = fxFor(t);
   if (!keepFx) F.fx = all.slice();
   F.fx = F.fx.filter(function (k) { return all.indexOf(k) >= 0; });
   $('fxPick').innerHTML = '';
@@ -399,27 +488,109 @@ function setEngine(e, keepFx) {
     c.onchange = function () { F.fx = all.filter(function (x) { return x === k ? c.checked : F.fx.indexOf(x) >= 0; }); fxButtons(); };
     l.appendChild(c); l.appendChild(document.createTextNode(LBL[k] || k)); $('fxPick').appendChild(l);
   });
+  $('bodyW').value = F.bodyW; $('bodyW').nextElementSibling.textContent = (+F.bodyW).toFixed(2);
+  $('tailDepth').value = F.tailDepth; $('tailDepth').nextElementSibling.textContent = (+F.tailDepth).toFixed(2);
 }
-for (var e2 = 0; e2 < engBtns.length; e2++) engBtns[e2].onclick = function () { setEngine(this.getAttribute('data-e')); rebuild(); };
+$('viewSeg').querySelectorAll('button').forEach(function (b) { b.onclick = function () { F.views[F.tpl] = b.dataset.v; setTpl(F.tpl, true); loadEditor(); rebuild(); }; });
+['bodyW', 'tailDepth'].forEach(function (id) {
+  $(id).oninput = function () { F[id] = +this.value; this.nextElementSibling.textContent = (+this.value).toFixed(2); scheduleEditor(); rebuild(); };
+});
+// Manusia/figur: titik sendi -> preset potongan parted.js
+function figPreset() {
+  var J = F.joints.figur || copyJ(TPLS.figur.joints);
+  var top = Math.min(J.shL[1], J.shR[1]), hip = J.hip[1];
+  return { headBottom: J.neck[1], legTop: hip,
+    arm: { top: top, mid: hip, bot: Math.max(hip, J.handL[1], J.handR[1]), l1: J.shL[0], r1: J.shR[0], l2: Math.min(J.shL[0], J.handL[0]), r2: Math.max(J.shR[0], J.handR[0]) } };
+}
+function presetToJoints(p) {
+  var A = p.arm || {};
+  return { neck: [0.5, p.headBottom || 0.33], shL: [A.l1 || 0.28, A.top || 0.36], shR: [A.r1 || 0.72, A.top || 0.36],
+           handL: [A.l2 || A.l1 || 0.28, A.bot || p.legTop || 0.62], handR: [A.r2 || A.r1 || 0.72, A.bot || p.legTop || 0.62], hip: [0.5, p.legTop || 0.62] };
+}
+function rigCfg() { return { template: F.tpl, view: F.views[F.tpl], joints: copyJ(F.joints[F.tpl]), bodyW: F.bodyW, tailDepth: F.tailDepth }; }
+// info karakter untuk mesin 3D (pratinjau, gambar kecil, dan yang disimpan ke server)
+function infoFor(name) {
+  var info = { name: name || 'Pratinjau', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'].concat(F.fx), sound: '' };
+  if (F.texUrl) info.tex = F.texUrl;
+  var e = TPLS[F.tpl].engine;
+  if (e === 'parted') { info.builtin = 'parted'; info.preset = figPreset(); }
+  if (e === 'rig') { info.builtin = 'rig'; info.rig = rigCfg(); }
+  return info;
+}
 
-// Garis potong
-var sliders = document.querySelectorAll('#cuts input[type=range]');
-function getP(path) { return path.split('.').reduce(function (o, k) { return o && o[k]; }, F.preset); }
-function setP(path, v) { var ks = path.split('.'), o = F.preset; for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]] = o[ks[i]] || {}; o[ks[ks.length - 1]] = v; }
-function syncSliders() {
-  for (var i = 0; i < sliders.length; i++) {
-    var p = sliders[i].getAttribute('data-p'), v = getP(p);
-    if (v == null) v = +sliders[i].min; sliders[i].value = v; sliders[i].nextElementSibling.textContent = (+v).toFixed(2);
-  }
+// ---------- Editor titik sendi (tampak depan/samping, kamera ortografis) ----------
+var ED = { gltf: null, url: null, tex: null, renderer: null, scene: null, cam: null, obj: null, box: null, t: null };
+function scheduleEditor() { clearTimeout(ED.t); ED.t = setTimeout(drawEditor, 200); }
+function loadEditor() {
+  if (!F.modelUrl || F.tpl === 'blob' || $('t-add').classList.contains('hide')) return;
+  var msg = $('jMsg');
+  if (ED.url === F.modelUrl && ED.gltf) { drawEditor(); return; }
+  msg.textContent = 'Memuat model…'; msg.classList.remove('hide');
+  var url = F.modelUrl;
+  var go = function (tex) {
+    new THREE.GLTFLoader().load(url, function (g) {
+      if (url !== F.modelUrl) return;
+      ED.gltf = g; ED.url = url; ED.tex = tex; drawEditor();
+    }, undefined, function () { msg.textContent = 'Model gagal dimuat.'; });
+  };
+  if (F.texUrl) new THREE.TextureLoader().load(F.texUrl, function (t) { t.flipY = false; go(t); }, undefined, function () { go(null); }); else go(null);
 }
-for (var q = 0; q < sliders.length; q++) sliders[q].oninput = function () {
-  setP(this.getAttribute('data-p'), +this.value); this.nextElementSibling.textContent = (+this.value).toFixed(2);
-  var A = F.preset.arm; // ujung tangan minimal sepanjang lengan
-  if (A.bot < A.mid) A.bot = A.mid; if (A.l2 > A.l1) A.l2 = A.l1; if (A.r2 < A.r1) A.r2 = A.r1;
-  syncSliders();
-  rebuild();
-};
-$('showCuts').onchange = rebuild;
+function drawEditor() {
+  if (!ED.gltf || F.tpl === 'blob') return;
+  var box = $('jed'), cv = $('jcv'), W = box.clientWidth, H = box.clientHeight;
+  if (!ED.renderer) {
+    ED.renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+    ED.scene = new THREE.Scene(); ED.scene.background = new THREE.Color(0x0A1030);
+    ED.scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
+    var d = new THREE.DirectionalLight(0xffffff, 0.5); d.position.set(2, 3, 4); ED.scene.add(d);
+    var d2 = new THREE.DirectionalLight(0xffffff, 0.4); d2.position.set(4, 2, -2); ED.scene.add(d2);
+  }
+  ED.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); ED.renderer.setSize(W, H, false);
+  if (ED.obj) { ED.scene.remove(ED.obj); }
+  var T = TPLS[F.tpl], side = T.engine === 'rig' && F.views[F.tpl] === 'side', sc = ED.gltf.scene;
+  sc.updateMatrixWorld(true);
+  var bb = new THREE.Box3().setFromObject(sc);
+  try {
+    if (T.engine === 'parted') { window.YFParted.debugColors = true; ED.obj = window.YFParted.build(sc, ED.tex, figPreset()).group; window.YFParted.debugColors = false; }
+    else { window.YFRig.debugColors = true; var r = window.YFRig.build(sc, ED.tex, rigCfg()); r.update(0, 0, 'Freeze', 0); ED.obj = r.group; window.YFRig.debugColors = false; }
+  } catch (e) { $('jMsg').textContent = 'Gagal memotong model: ' + e.message; return; }
+  ED.scene.add(ED.obj);
+  // kamera ortografis pas dengan model; sumbu horizontal = x (depan) atau -z (samping)
+  var uMin = side ? -bb.max.z : bb.min.x, uW = side ? bb.max.z - bb.min.z : bb.max.x - bb.min.x, Hd = bb.max.y - bb.min.y;
+  var pad = Math.max(uW, Hd) * 0.08, vw = uW + pad * 2, vh = Hd + pad * 2;
+  if (vw / vh < W / H) vw = vh * W / H; else vh = vw * H / W;
+  var cu = uMin + uW / 2, cy = bb.min.y + Hd / 2;
+  ED.cam = new THREE.OrthographicCamera(-vw / 2, vw / 2, vh / 2, -vh / 2, 0.01, 1000);
+  if (side) { ED.cam.position.set(bb.max.x + 50, cy, -cu); ED.cam.lookAt(bb.min.x, cy, -cu); }
+  else { ED.cam.position.set(cu, cy, bb.max.z + 50); ED.cam.lookAt(cu, cy, bb.min.z); }
+  ED.box = { uMin: uMin, uW: uW, top: bb.max.y, Hd: Hd, cu: cu, cy: cy, vw: vw, vh: vh, W: W, H: H };
+  ED.renderer.render(ED.scene, ED.cam);
+  $('jMsg').classList.add('hide');
+  placeMarkers();
+}
+function toScreen(u, v) { var b = ED.box; return [(b.uMin + u * b.uW - (b.cu - b.vw / 2)) / b.vw * b.W, ((b.cy + b.vh / 2) - (b.top - v * b.Hd)) / b.vh * b.H]; }
+function fromScreen(x, y) { var b = ED.box; return [((b.cu - b.vw / 2) + x / b.W * b.vw - b.uMin) / b.uW, (b.top - ((b.cy + b.vh / 2) - y / b.H * b.vh)) / b.Hd]; }
+function placeMarkers() {
+  var mk = $('jmk'), J = F.joints[F.tpl], L = TPLS[F.tpl].labels || {};
+  if (!ED.box || !J) { mk.innerHTML = ''; return; }
+  if (mk.dataset.tpl !== F.tpl + (F.views[F.tpl] || '')) {
+    mk.innerHTML = ''; mk.dataset.tpl = F.tpl + (F.views[F.tpl] || '');
+    Object.keys(J).forEach(function (n) {
+      var d = document.createElement('div'); d.className = 'jm'; d.dataset.n = n; d.innerHTML = '<b>' + (L[n] || n) + '</b>';
+      d.addEventListener('pointerdown', function (e) { e.preventDefault(); d.setPointerCapture(e.pointerId); d.classList.add('drag'); d.dataset.drag = '1'; });
+      d.addEventListener('pointermove', function (e) {
+        if (!d.dataset.drag) return;
+        var r = $('jed').getBoundingClientRect(), q = fromScreen(e.clientX - r.left, e.clientY - r.top);
+        F.joints[F.tpl][n] = [Math.max(-0.1, Math.min(1.1, q[0])), Math.max(-0.1, Math.min(1.1, q[1]))]; placeMarkers();
+      });
+      var end = function () { if (!d.dataset.drag) return; delete d.dataset.drag; d.classList.remove('drag'); scheduleEditor(); rebuild(); };
+      d.addEventListener('pointerup', end); d.addEventListener('pointercancel', end);
+      mk.appendChild(d);
+    });
+  }
+  mk.querySelectorAll('.jm').forEach(function (d) { var p = J[d.dataset.n], xy = toScreen(p[0], p[1]); d.style.left = xy[0] + 'px'; d.style.top = xy[1] + 'px'; });
+}
+window.addEventListener('resize', scheduleEditor);
 $('flip').onclick = function () { F.yaw = F.yaw ? 0 : Math.PI; rebuild(); };
 
 // Pratinjau memakai mesin yang sama persis dengan aplikasi (yf3d.js + parted.js)
@@ -441,11 +612,8 @@ function rebuild() {
     var st = $('stMsg');
     if (!F.modelUrl || $('t-add').classList.contains('hide')) { st.textContent = 'Pilih model dulu'; st.classList.remove('hide'); return; }
     st.textContent = 'Memuat model…'; st.classList.remove('hide');
-    window.YFParted.debugColors = F.engine === 'parted' && $('showCuts').checked;
-    var info = { name: $('cname').value || 'Pratinjau', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'].concat(F.fx), sound: '' };
-    if (F.texUrl) info.tex = F.texUrl;
-    if (F.engine === 'parted') { info.builtin = 'parted'; info.preset = F.preset; }
-    YF3D.ANIMALS.g_prev = info;
+    window.YFParted.debugColors = false; window.YFRig.debugColors = false;
+    YF3D.ANIMALS.g_prev = infoFor($('cname').value);
     yf = YF3D.create({ el: $('stage'), animal: 'g_prev', orbit: true, background: 0x0D1530, margin: 1.2, preserve: true,
       onError: function (m) { st.textContent = 'Model gagal dimuat: ' + m; st.classList.remove('hide'); },
       onReady: function (api) {
@@ -459,11 +627,8 @@ function makeThumb() {
   return new Promise(function (res) {
     var box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;top:0;width:256px;height:256px';
     document.body.appendChild(box);
-    window.YFParted.debugColors = false;
-    var info = { name: 't', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'] };
-    if (F.texUrl) info.tex = F.texUrl;
-    if (F.engine === 'parted') { info.builtin = 'parted'; info.preset = F.preset; }
-    YF3D.ANIMALS.g_thumb = info;
+    window.YFParted.debugColors = false; window.YFRig.debugColors = false;
+    YF3D.ANIMALS.g_thumb = infoFor('t');
     var y = YF3D.create({ el: box, animal: 'g_thumb', background: null, margin: 1.05, preserve: true,
       onError: function () { y.destroy(); box.remove(); res(null); },
       onReady: function () {
@@ -482,9 +647,11 @@ $('save').onclick = function () {
   if (!F.editId && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
   if (code && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
   var btn = $('save'); btn.disabled = true;
-  var folder, ch = { key: F.key, name: name, sound: $('csound').value.trim() || 'Hai! 🎁', engine: F.engine === 'parted' ? 'parted' : 'whole', yaw: F.yaw,
+  var eng = TPLS[F.tpl].engine;
+  var folder, ch = { key: F.key, name: name, sound: $('csound').value.trim() || 'Hai! 🎁', engine: eng, yaw: F.yaw,
                      fx: ['Idle'].concat(F.fx) };
-  if (F.engine === 'parted') ch.preset = F.preset;
+  if (eng === 'parted') ch.preset = figPreset();
+  if (eng === 'rig') ch.rig = rigCfg();
   var old = F.oldChar || {}, uploads = [], v = rnd(3);
   say(msg, 'Meminta tiket unggah ke server…');
   rpc('gift_admin_ticket', { p_token: tok, p_folder: F.folder }).then(function (t) {
@@ -523,6 +690,102 @@ $('save').onclick = function () {
     say(msg, wasEdit ? '✓ Tersimpan. HP yang sudah membuka gift ini akan mengunduh versi baru saat membuka aplikasi.'
                      : '✓ Gift aktif! Siapa pun yang mengetik kodenya di menu Kode Gift langsung mendapat ' + name + ' — tanpa update APK.', 'ok');
   }).catch(function (err) { btn.disabled = false; say(msg, String(err.message || err), 'bad'); });
+};
+
+
+// ---------- Rancang efek (resep) ----------
+var FXR = [], X = null, fxYf = null, fxApi = null, fxModel = 'dummy', fxT = null;
+var XDEF = { name: 'Efek baru', icon: '✨', type: 'orb', color: '#3d8bff', emoji: '💗', multi: false, pattern: 'orbit', count: 9, size: 18, speed: 5, dur: 5, move: 'Idle', glow: true };
+(function () {
+  var keys = ['Idle'].concat(FX_PARTED, FX_BLOB_ALL, window.YFRig.MOVES.kaki4, window.YFRig.MOVES.ekor, window.YFRig.MOVES.ikan, window.YFRig.MOVES.benda)
+    .filter(function (k, i, a) { return a.indexOf(k) === i; });
+  $('xMove').innerHTML = keys.map(function (k) { return '<option value="' + k + '">' + esc(LBL[k] || k) + '</option>'; }).join('');
+})();
+function loadFx() {
+  $('fxList').textContent = 'Memuat…';
+  rpc('fx_recipes_list', {}).then(function (j) {
+    FXR = j.recipes || [];
+    renderFxList();
+    if (!X) editFx(null);
+    else fxPreview();
+  });
+}
+function renderFxList() {
+  if (!FXR.length) { $('fxList').innerHTML = 'Belum ada resep.'; return; }
+  $('fxList').innerHTML = '';
+  FXR.forEach(function (r) {
+    var d = document.createElement('div'); d.className = 'row'; d.style.cursor = 'pointer';
+    d.innerHTML = '<span style="font-size:22px">' + esc(r.icon) + '</span><div class="grow"><b>' + esc(r.name) + '</b><div class="small">' +
+      esc($('xPattern').querySelector('option[value=' + r.pattern + ']') ? $('xPattern').querySelector('option[value=' + r.pattern + ']').textContent : r.pattern) +
+      ' · ' + r.dur + ' dtk</div></div>' + (X && X.id === r.id ? '<span class="pill">diedit</span>' : '');
+    d.onclick = function () { editFx(r); window.scrollTo({ top: $('fxTitle').offsetTop - 20, behavior: 'smooth' }); };
+    $('fxList').appendChild(d);
+  });
+}
+function editFx(r) {
+  X = JSON.parse(JSON.stringify(r || XDEF)); if (!r) delete X.id;
+  $('fxTitle').textContent = r ? 'Edit: ' + r.name : 'Resep baru';
+  $('xDel').classList.toggle('hide', !r);
+  $('xName').value = X.name; $('xIcon').value = X.icon; $('xType').value = X.type; $('xColor').value = X.color || '#3d8bff'; $('xEmoji').value = X.emoji || '💗';
+  $('xPattern').value = X.pattern; $('xMulti').checked = !!X.multi; $('xGlow').checked = !!X.glow; $('xMove').value = X.move || 'Idle';
+  ['Count', 'Size', 'Speed', 'Dur'].forEach(function (k) { $('x' + k).value = X[k.toLowerCase()]; });
+  readFx(); renderFxList(); say($('xMsg'), ''); fxPreview();
+}
+function readFx() {
+  X.name = $('xName').value.trim() || 'Efek'; X.icon = $('xIcon').value.trim() || '✨'; X.type = $('xType').value; X.color = $('xColor').value; X.emoji = $('xEmoji').value.trim() || '✨';
+  X.pattern = $('xPattern').value; X.multi = $('xMulti').checked; X.glow = $('xGlow').checked; X.move = $('xMove').value;
+  ['Count', 'Size', 'Speed', 'Dur'].forEach(function (k) { X[k.toLowerCase()] = +$('x' + k).value; $('x' + k).nextElementSibling.textContent = $('x' + k).value; });
+  $('xColorBox').classList.toggle('hide', X.type !== 'orb'); $('xEmojiBox').classList.toggle('hide', X.type !== 'emoji');
+}
+['xName', 'xIcon', 'xType', 'xColor', 'xEmoji', 'xPattern', 'xMulti', 'xGlow', 'xMove', 'xCount', 'xSize', 'xSpeed', 'xDur'].forEach(function (id) {
+  $(id).addEventListener('input', readFx);
+  $(id).addEventListener('change', function () { readFx(); clearTimeout(fxT); fxT = setTimeout(playFx, 250); });
+});
+$('xPlay').onclick = playFx;
+$('fxNew').onclick = function () { editFx(null); };
+$('fxModelSeg').querySelectorAll('button').forEach(function (b) {
+  b.onclick = function () {
+    if (b.dataset.m === 'form' && !F.modelUrl) { say($('xMsg'), 'Pilih model dulu di tab ➕ Tambah.', 'bad'); return; }
+    fxModel = b.dataset.m; $('fxModelSeg').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); fxPreview();
+  };
+});
+// karakter contoh sederhana (bulat, bertelinga) untuk mencoba efek
+function makeMascot() {
+  var g = new THREE.Group(), M = function (c) { return new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }); };
+  var body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 32, 24), M(0x8fe3c8)); body.scale.set(1, 1.1, 0.95); body.position.y = 0.5; g.add(body);
+  var head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 32, 24), M(0x9eeed4)); head.position.y = 1.15; g.add(head);
+  [-1, 1].forEach(function (s) {
+    var ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.25, 16), M(0x7fd6ba)); ear.position.set(0.2 * s, 1.47, 0); ear.rotation.z = -0.3 * s; g.add(ear);
+    var eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), M(0x1a1a2e)); eye.position.set(0.12 * s, 1.2, 0.32); g.add(eye);
+    var foot = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), M(0x7fd6ba)); foot.scale.set(1, 0.6, 1.3); foot.position.set(0.2 * s, 0.07, 0.1); g.add(foot);
+    var cheek = new THREE.Mesh(new THREE.CircleGeometry(0.05, 16), new THREE.MeshBasicMaterial({ color: 0xff9ab8 })); cheek.position.set(0.22 * s, 1.08, 0.33); g.add(cheek);
+  });
+  return g;
+}
+function fxPreview() {
+  if (fxYf) { fxYf.destroy(); fxYf = null; fxApi = null; }
+  var st = $('fxMsg'); st.textContent = 'Memuat…'; st.classList.remove('hide');
+  var info = fxModel === 'form' && F.modelUrl ? infoFor('Model') : { name: 'Contoh', object: makeMascot(), yaw: 0, fx: ['Idle'], sound: '' };
+  info.fx = ['Idle'].concat(Object.keys(LBL));
+  YF3D.ANIMALS.g_fxprev = info;
+  fxYf = YF3D.create({ el: $('fxStage'), animal: 'g_fxprev', orbit: true, background: 0x0D1530, margin: 1.5, preserve: true,
+    onError: function (m) { st.textContent = 'Gagal memuat: ' + m; },
+    onReady: function (api) { st.classList.add('hide'); fxApi = api; playFx(); } });
+}
+function playFx() { if (!fxApi) return; readFx(); fxApi.play('Idle'); fxApi.playRecipe(X); }
+$('xSave').onclick = function () {
+  readFx(); var b = $('xSave'); b.disabled = true; say($('xMsg'), 'Menyimpan…');
+  var rec = {}; Object.keys(XDEF).forEach(function (k) { rec[k] = X[k]; });
+  rpc('gift_admin_fx_save', { p_token: tok, p_id: X.id || null, p_recipe: rec }).then(function (j) {
+    b.disabled = false;
+    if (!j.ok) { say($('xMsg'), j.error === 'recipe' ? 'Isi resep tidak valid (cek nama & ikon).' : 'Gagal menyimpan (' + j.error + ')', 'bad'); return; }
+    X.id = j.id; say($('xMsg'), '✓ "' + X.name + '" tersimpan. Muncul di aplikasi saat dibuka berikutnya.', 'ok');
+    rpc('fx_recipes_list', {}).then(function (k) { FXR = k.recipes || []; $('fxTitle').textContent = 'Edit: ' + X.name; $('xDel').classList.remove('hide'); renderFxList(); });
+  });
+};
+$('xDel').onclick = function () {
+  if (!X || !X.id || !confirm('Hapus resep "' + X.name + '"?')) return;
+  rpc('gift_admin_fx_delete', { p_token: tok, p_id: X.id }).then(function () { X = null; loadFx(); });
 };
 
 // ---------- Mulai ----------

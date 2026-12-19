@@ -53,6 +53,11 @@ var YF3D = (function () {
                  Sleep: 'Tidur', Love: 'Kirim cinta', Thumb: '👍 Jempol', Pout: '😗 Cemberut', Rose: '🌹 Kasih mawar',
                  Nod: '🙂 Mengangguk', Salute: '🫡 Hormat', Shock: '😲 Kaget', Sad: '😢 Sedih', Fly: '🚀 Terbang', Robo: '🤖 Joget robot', Bounce: '🟢 Pantul jeli', Jelly: '🍮 Goyang jeli', Float: '👻 Melayang', Roll: '🔵 Berguling', Shake: '🙅 Geleng', Peek: '🫣 Mengintip', Flip: '🤸 Salto', Shy: '😳 Malu', Spin: '🌀 Berputar', Bow: '🙇 Membungkuk', Cheer: '🙌 Sorak', Think: '🤔 Berpikir', Laugh: '😂 Tertawa', Kiss: '😘 Cium jauh', Angry: '😤 Ngambek', Star: '✨ Berkilau' };
   LABELS.Dance = LABELS.Dance || 'Menari';
+  // Gerakan templat bentuk tubuh (rig.js)
+  [['TailWag', '🦊 Kibas ekor'], ['TailFan', '🪭 Kipas ekor'], ['Ears', '👂 Telinga'], ['TailSpin', '💫 Ekor berputar'], ['TailWave', '🌊 Gelombang ekor'],
+   ['Howl', '🌙 Melolong'], ['Stretch', '🙆 Menggeliat'], ['Chase', '🔁 Kejar ekor'], ['Scratch', '🐾 Garuk telinga'], ['Swim', '🐟 Berenang'],
+   ['Wiggle', '〰️ Meliuk cepat'], ['Puff', '🐡 Mengembang'], ['FloatSleep', '🫧 Tidur mengapung'], ['Sway', '🍃 Bergoyang'], ['Bloom', '🌸 Mekar'],
+   ['TopSpin', '🌀 Kelopak berputar'], ['Wilt', '🥀 Layu & segar']].forEach(function (l) { if (!LABELS[l[0]]) LABELS[l[0]] = l[1]; });
   /** Nama aksi mesin chibi untuk tiap efek + lama aksi (detik, lalu kembali Diam). */
   var CHIBI_ACT = { Idle: 'idle', Walk: 'walk', Trot: 'walk', Run: 'run', Jump: 'jump', Wave: 'wave', Dance: 'dance',
                     Selfie: 'selfie', Clap: 'clap', Shy: 'shy', Hug: 'hug', Sleep: 'sleep', Love: 'love', Thumb: 'thumb',
@@ -141,6 +146,12 @@ var YF3D = (function () {
 
     // root: arah hadap & putaran | hop: lompatan/goyangan buatan | model
     var root = new THREE.Group(); scene.add(root);
+    // Resep efek dari panel (partikel + cahaya + gerakan)
+    var hemiBase = null, recipe = window.YFRecipe ? window.YFRecipe.create(root, function () { return size; }, function (k) {
+      if (hemiBase == null) hemiBase = hemi.intensity;
+      hemi.intensity = hemiBase * (1 + k * 1.5);
+      if (!k) hemiBase = null;
+    }) : null;
     var hop = new THREE.Group(); root.add(hop);
     var orbit = null;
     if (opts.orbit && THREE.OrbitControls) {
@@ -220,7 +231,7 @@ var YF3D = (function () {
     }
 
     var chibi = null;
-    var style = STYLES[opts.style] && info.builtin !== 'chibi' && info.builtin !== 'parted' ? opts.style : 'normal';
+    var style = STYLES[opts.style] && ['chibi', 'parted', 'rig'].indexOf(info.builtin) < 0 ? opts.style : 'normal';
     var headBone = null, headBase = null, mats = [], fxSprite = null;
     function applyStyle() {
       if (!model) return;
@@ -281,6 +292,22 @@ var YF3D = (function () {
       if (info.tex) new THREE.TextureLoader().load(info.tex, function (tex) { tex.flipY = false; loadModel(tex); },
         undefined, function () { loadModel(null); });
       else loadModel(null);
+    } else if (info.builtin === 'rig') {
+      // Templat bentuk tubuh (hewan berkaki 4, berekor, ikan, benda): dipotong per titik sendi
+      renderer.outputEncoding = THREE.LinearEncoding; renderer.toneMapping = THREE.NoToneMapping;
+      hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0x606070); hemi.intensity = 1.05;
+      key.intensity = 0.5; fill.intensity = 0.2;
+      var loadRig = function (tex) {
+        new THREE.GLTFLoader().load(info.url, function (gltf) {
+          try { chibi = window.YFRig.build(gltf.scene, tex, info.rig || {}); onModel(chibi.group, null); }
+          catch (e) { if (opts.onError) opts.onError('Model gagal disiapkan.'); }
+        }, undefined, function () { if (opts.onError) opts.onError('Model gagal dimuat.'); });
+      };
+      if (info.tex) new THREE.TextureLoader().load(info.tex, function (tex) { tex.flipY = false; loadRig(tex); }, undefined, function () { loadRig(null); });
+      else loadRig(null);
+    } else if (info.object) {
+      // objek three.js siap pakai (contoh karakter di panel pembuat)
+      setTimeout(function () { onModel(info.object, null); }, 0);
     } else if (info.builtin === 'chibi') {
       setTimeout(function () {
         // Karakter chibi memakai lampu lembut tanpa tone mapping (warna pastel tidak pudar)
@@ -359,7 +386,7 @@ var YF3D = (function () {
       }
       // ---- Mode Lihat 3D: kembali pelan ke depan setelah selesai ----
       if (!state.viewing) { state.viewYaw *= 0.9; state.viewPitch *= 0.9; }
-      root.rotation.set(state.viewPitch, state.yaw + state.viewYaw + info.yaw, 0);
+      root.rotation.set(state.viewPitch, state.yaw + state.viewYaw + (+info.yaw || 0), 0);
       // Kamera mundur pelan saat badan menyamping (supaya ekor/kepala tidak terpotong)
       if (!orbit && size) {
         var want = Math.min(1, Math.abs(Math.sin(state.yaw + state.viewYaw)) + Math.abs(state.viewPitch) * 0.5);
@@ -379,9 +406,16 @@ var YF3D = (function () {
         if (calm) { hop.rotation.x = 0.05; hop.position.x = Math.sin(t * 40) * h * 0.003; }
       }
       if (chibi) {
-        var ca = CHIBI_ACT[state.fx] || 'idle', ct = (now - state.fxAt) / 1000;
-        if (CHIBI_DUR[ca] && ct > CHIBI_DUR[ca]) { state.fx = 'Idle'; ca = 'idle'; }
-        chibi.update(t, dt, ca, ct);
+        var ct = (now - state.fxAt) / 1000;
+        if (chibi.rig) {
+          var rd = chibi.dur(state.fx);
+          if (rd && ct > rd) state.fx = 'Idle';
+          chibi.update(t, dt, state.fx, ct);
+        } else {
+          var ca = CHIBI_ACT[state.fx] || 'idle';
+          if (CHIBI_DUR[ca] && ct > CHIBI_DUR[ca]) { state.fx = 'Idle'; ca = 'idle'; }
+          chibi.update(t, dt, ca, ct);
+        }
       }
       if (!chibi && now < state.hopUntil) {
         var dur = state.fx === 'Jump' ? 900 : 500;
@@ -472,6 +506,7 @@ var YF3D = (function () {
         fo.position.y += dt * (size ? size.y * 0.35 : 0.5); fo.position.x += u.vx * dt; fo.material.opacity = Math.max(0, 1 - u.t / 1.6);
         if (u.t > 1.6) { root.remove(fo); floaters.splice(fi, 1); }
       }
+      if (recipe) recipe.update(dt);
       if (orbit) orbit.update();
       renderer.render(scene, camera);
     }
@@ -486,6 +521,13 @@ var YF3D = (function () {
     var api = {
       info: info,
       play: play,
+      /** Mainkan resep efek dari panel; gerakan badan resep ikut dimainkan. */
+      playRecipe: function (r) {
+        if (!recipe || !ready) return;
+        var c = recipe.play(r);
+        if (c.move && c.move !== 'Idle' && c.move !== 'Diam') play(c.move);
+      },
+      moves: function () { return (info.fx || ['Idle']).slice(); },
       /** -1 = menghadap kiri, 1 = kanan, 0 = depan. Panggil berulang selama bergerak. */
       setFacing: function (d) { state.facing = d; state.facingAt = performance.now(); },
       spin: function () { state.spinFrom = state.yaw; state.spinAt = performance.now(); },
