@@ -16,7 +16,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  * Honest limits: back and sides are estimates; parts hidden behind others get the colour in front of them.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -208,13 +208,21 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // otherwise nearest-edge colours of the front picture.
   const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
   ax2.drawImage(padOpaque(keyed), 0, 0);
-  let usedBackImage = false;
+  let usedBackImage = false, backFlipped = false, backMatch = 0;
   if (opts.backImage) {
     const backBmp = await createImageBitmap(opts.backImage);
     const back = analyse(backBmp);
-    ax2.drawImage(padOpaque(keyedTile(backBmp, back.rect, back.bg, tw, th)), tw, 0);
+    const backKeyed = keyedTile(backBmp, back.rect, back.bg, tw, th);
+    ax2.drawImage(padOpaque(backKeyed), tw, 0);
     backBmp.close?.();
     usedBackImage = true;
+    // A real back view is the front silhouette mirrored left↔right. Many "back" pictures are drawn
+    // facing the same way as the front one (e.g. tails still on the left); those must not be mirrored.
+    const backMask = imageMask(backKeyed, gw, gh);
+    const frontRef = fromBack ? meshMask.map((_, i) => meshMask[Math.floor(i / gw) * gw + (gw - 1 - (i % gw))]) : meshMask;
+    const asBack = iou(frontRef, backMask, gw, gh, true), asSame = iou(frontRef, backMask, gw, gh, false);
+    backFlipped = asSame > asBack + 0.02;
+    backMatch = Math.max(asBack, asSame);
   } else {
     ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
   }
@@ -243,7 +251,8 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
         // A picture taken from behind shows the character mirrored left↔right.
-        if (half === 0.5 && usedBackImage) u = 1 - u;
+        // (unless the picture was drawn facing the same way as the front, see backFlipped).
+        if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         const v = (p.y - box.min.y) / (size.y || 1);
         uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
@@ -263,5 +272,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch };
 }
