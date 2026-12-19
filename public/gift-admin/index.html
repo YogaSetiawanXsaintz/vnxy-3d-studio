@@ -72,7 +72,18 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3 · 19 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+
+  <div id="news" class="card hide">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>🆕 Yang baru di panel</b><span id="newsX" style="cursor:pointer;color:var(--muted);font-size:18px">✕</span></div>
+    <div class="small" style="line-height:1.6;margin-top:6px">
+      <b style="color:var(--acc)">v3 · 19 Des</b> — Sambungan lentur: gerakan tidak patah lagi (tidak seperti Transformer). Di editor titik sendi ada titik <b style="color:#FFC83D">kuning</b> otomatis: lutut depan, lutut belakang, ujung ekor.<br>
+      <b>v2 · 19 Des</b> — Langkah 2 jadi <b>Bentuk tubuh</b> (6 templat) dengan titik sendi yang digeser di atas model 3D. Tab baru <b>✨ Efek</b> untuk merakit resep efek.<br>
+      <b>v1.2 · 19 Des</b> — Cara bergerak "Tanpa lengan/kaki" (bola, slime, hantu).<br>
+      <b>v1.1 · 18 Des</b> — Gerakan model dari banyak bagian diperbaiki, slider ujung tangan, 8 efek baru.<br>
+      <b>v1 · 18 Des</b> — Panel gift pertama: kunci pembuat, unggah GLB, kode gift.
+    </div>
+  </div>
 
   <!-- ===== Masuk ===== -->
   <div id="login" class="card lock">
@@ -793,6 +804,12 @@ $('xDel').onclick = function () {
   if (!X || !X.id || !confirm('Hapus resep "' + X.name + '"?')) return;
   rpc('gift_admin_fx_delete', { p_token: tok, p_id: X.id }).then(function () { X = null; loadFx(); });
 };
+
+// ---------- Versi & yang baru ----------
+var PANEL_VER = 'v3';
+$('ver').onclick = function () { $('news').classList.toggle('hide'); };
+$('newsX').onclick = function () { $('news').classList.add('hide'); try { localStorage.setItem('yf_panel_seen', PANEL_VER); } catch (e) {} };
+try { if (localStorage.getItem('yf_panel_seen') !== PANEL_VER) $('news').classList.remove('hide'); } catch (e) {}
 
 // ---------- Mulai ----------
 resetForm();
