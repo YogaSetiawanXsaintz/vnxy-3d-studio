@@ -28,56 +28,22 @@
     benda: { view: 'front', joints: { stem: [0.5, 0.76], top: [0.5, 0.36] },
              parent: { mid: 'body', top: 'mid' } }
   };
-  var PIVOT = { head: 'neck', legF: 'front', legB: 'back', tail: 'tail', earL: 'earL', earR: 'earR', mid: { ikan: 'mid', benda: 'stem' }, top: 'top' };
-  var COLORS = { body: 0x4da3ff, head: 0xff5c8a, legF: 0xb266ff, legB: 0xff8a3d, tail: 0x00e5ff, earL: 0xffd6f0, earR: 0xffd6f0, mid: 0x7cf0c8, top: 0xff9ed2 };
-
-  // ---- pembagian segitiga ke bagian ----
-  function assign(tpl, nu, nv, nd, J, o) {
-    if (tpl === 'kaki4') {
-      var dir = J.neck[0] >= J.back[0] ? 1 : -1, legLine = Math.min(J.front[1], J.back[1]);
-      if ((nu - J.neck[0]) * dir > 0 && nv < legLine + 0.04) return 'head';
-      if (nv > legLine) return Math.abs(nu - J.front[0]) < Math.abs(nu - J.back[0]) ? 'legF' : 'legB';
-      if ((nu - J.tail[0]) * dir < 0) return 'tail';
-      return 'body';
-    }
-    if (tpl === 'ekor') {
-      if (nv < J.neck[1]) {
-        if (nv < J.earL[1] + 0.05 && nu < 0.5 && Math.abs(nu - J.earL[0]) < 0.13) return 'earL';
-        if (nv < J.earR[1] + 0.05 && nu >= 0.5 && Math.abs(nu - J.earR[0]) < 0.13) return 'earR';
-        if (Math.abs(nu - J.neck[0]) < (o.bodyW || 0.3) * 1.15) return 'head';
-        return 'tail';
-      }
-      // ekor/sayap: di luar lebar badan, atau di belakang badan (kedalaman kecil)
-      if (Math.abs(nu - J.neck[0]) > (o.bodyW || 0.3) || nd < (o.tailDepth == null ? 0.3 : o.tailDepth)) return 'tail';
-      return 'body';
-    }
-    if (tpl === 'ikan') {
-      var d2 = J.mid[0] >= J.tail[0] ? 1 : -1;
-      if ((nu - J.tail[0]) * d2 < 0) return 'tail';
-      if ((nu - J.mid[0]) * d2 < 0) return 'mid';
-      return 'body';
-    }
-    // benda
-    if (nv > J.stem[1]) return 'body';
-    if (nv > J.top[1]) return 'mid';
-    return 'top';
-  }
 
   // ---- gerakan per templat ----
   // Nilai pose: sudut dalam bidang tampilan (searah jarum jam = positif, seperti di pratinjau panel),
   // by/bx dalam "piksel pratinjau" (tinggi karakter ±300), headPitch/turn/tailYaw dalam radian.
   var MOVES = {
     kaki4: {
-      Walk: function (t) { var w = Math.sin(t * 7); return { legF: w * 0.45, legB: -w * 0.45, by: -Math.abs(Math.cos(t * 7)) * 5, head: w * 0.05, tailYaw: w * 0.3 }; },
+      Walk: function (t) { var w = Math.sin(t * 7); return { gait: 1, legF: w * 0.45, legB: -w * 0.45, by: -Math.abs(Math.cos(t * 7)) * 5, head: w * 0.05, tailYaw: w * 0.3 }; },
       TailWag: function (t) { return { tailYaw: Math.sin(t * 14) * 0.6, head: 0.05, emit: ['💗', 0.9] }; },
       Nod: function (t) { return { head: Math.max(0, Math.sin(t * 5)) * 0.35 }; },
       Jump: function (t) { var p = (t % 1.3) / 1.3, h = p < 0.7 ? Math.sin(p / 0.7 * Math.PI) : 0; return { by: -h * 60, bodyR: -h * 0.12, legF: -h * 0.7, legB: h * 0.7, tail: h * 0.5 }; },
       Run: function (t) { var w = Math.sin(t * 13); return { legF: w * 0.7, legB: w * 0.7, by: -Math.abs(Math.cos(t * 13)) * 14, bodyR: w * 0.05, tail: -0.4 + w * 0.15 }; },
       Howl: function (t) { var h = Math.min(1, (t % 3.6) / 0.6); return { head: -0.7 * h, tail: -0.3 * h, bodyR: -0.05 * h, emit: h > 0.8 ? ['🎵', 0.5] : null }; },
       Stretch: function (t) { var b = Math.sin(Math.min(1, (t % 3) / 2.4) * Math.PI); return { bodyR: 0.15 * b, legF: -0.6 * b, head: 0.3 * b, tail: -0.6 * b }; },
-      Chase: function (t) { return { turn: t * 4, tailYaw: Math.sin(t * 18) * 0.4, by: -Math.abs(Math.sin(t * 6)) * 8 }; },
+      Chase: function (t) { var w = Math.sin(t * 10); return { gait: 1, legF: w * 0.4, legB: -w * 0.4, turn: t * 4, tailYaw: Math.sin(t * 18) * 0.4, by: -Math.abs(Math.sin(t * 6)) * 8 }; },
       Scratch: function (t) { return { legB: -1.1 + Math.sin(t * 20) * 0.2, head: 0.25, bodyR: 0.06 }; },
-      Sleep: function (t) { return { head: 0.45, by: 20, legF: 1.2, legB: -1.2, tail: 0.5, sy: 1 + Math.sin(t * 1.3) * 0.02, emit: ['💤', 1.2] }; }
+      Sleep: function (t) { return { head: 0.4, by: 28, legF: 0.35, legB: -0.35, knee: 1.0, tail: 0.3, sy: 1 + Math.sin(t * 1.3) * 0.02, emit: ['💤', 1.2] }; }
     },
     ekor: {
       TailWag: function (t) { return { tailWave: 0.35, tailSp: 6 }; },
@@ -151,47 +117,112 @@
       return side ? new T.Vector3(cx, y, -hu) : new T.Vector3(hu, y, cz);
     }
 
-    var pos = geo.attributes.position.array, idx = geo.index.array, parts = {};
-    for (var t = 0; t < idx.length; t += 3) {
-      var a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-      var X = (pos[a] + pos[b] + pos[c]) / 3, Y = (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3, Z = (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3;
-      var nu = ((side ? -Z : X) - uMin) / uW, nv = (mx.y - Y) / Hd, nd = ((side ? X : Z) - dMin) / dW;
-      var p = assign(tpl, nu, nv, nd, J, cfg), mi = triMat[t / 3];
-      var L = (parts[p] = parts[p] || [])[mi] || (parts[p][mi] = []);
-      L.push(idx[t], idx[t + 1], idx[t + 2]);
+    var pos = geo.attributes.position.array, nV = pos.length / 3;
+    function coord(i) {
+      var X = pos[i * 3], Y = pos[i * 3 + 1], Z = pos[i * 3 + 2];
+      return [((side ? -Z : X) - uMin) / uW, (mx.y - Y) / Hd, ((side ? X : Z) - dMin) / dW];
+    }
+    function at(u, v, d) { var p = P(u, v); if (d != null) { if (side) p.x = dMin + d * dW; else p.z = dMin + d * dW; } return p; }
+    var dir = 1, legLine = 1, KN = 0.55, maxS = 0.001, tipU = 0, tipV = 0;
+    // panjang ekor: titik terjauh dari pangkal ekor (untuk membagi ekor jadi beberapa ruas)
+    if (J.tail) {
+      dir = tpl === 'ikan' ? (J.mid[0] >= J.tail[0] ? 1 : -1) : tpl === 'kaki4' ? (J.neck[0] >= J.back[0] ? 1 : -1) : 1;
+      var far = [];
+      for (var i0 = 0; i0 < nV; i0++) {
+        var c0 = coord(i0), s0 = tpl === 'ekor' ? Math.hypot(c0[0] - J.tail[0], c0[1] - J.tail[1]) : (J.tail[0] - c0[0]) * dir;
+        if (s0 > maxS) maxS = s0;
+        far.push(s0);
+      }
+      var cu = 0, cv = 0, cn = 0;
+      for (var i1 = 0; i1 < nV; i1++) if (far[i1] > maxS * 0.85) { var c1 = coord(i1); cu += c1[0]; cv += c1[1]; cn++; }
+      tipU = cn ? cu / cn : J.tail[0]; tipV = cn ? cv / cn : J.tail[1];
+      var TT = cfg.joints && cfg.joints.tailTip; if (TT && isFinite(TT[0]) && isFinite(TT[1])) { tipU = +TT[0]; tipV = +TT[1]; }
+    }
+    if (tpl === 'kaki4') legLine = Math.min(J.front[1], J.back[1]);
+    var kneeF = tpl === 'kaki4' ? J.front[1] + (1 - J.front[1]) * KN : 0, kneeB = tpl === 'kaki4' ? J.back[1] + (1 - J.back[1]) * KN : 0;
+    var CJ = cfg.joints || {};
+    if (CJ.kneeF && isFinite(CJ.kneeF[1])) kneeF = +CJ.kneeF[1];
+    if (CJ.kneeB && isFinite(CJ.kneeB[1])) kneeB = +CJ.kneeB[1];
+    // titik tambahan (otomatis bila belum diatur di panel)
+    var auto = {};
+    if (tpl === 'kaki4') { auto.kneeF = [J.front[0], kneeF]; auto.kneeB = [J.back[0], kneeB]; }
+    if (J.tail) auto.tailTip = [tipU, tipV];
+    function tailSeg(s, n) { var f = s / maxS; return n === 3 ? (f < 0.34 ? 't1' : f < 0.67 ? 't2' : 't3') : (f < 0.5 ? 't1' : 't2'); }
+
+    // pembagian tegas per titik (lalu dikaburkan oleh YFParted.skin jadi sambungan lentur)
+    function hard(nu, nv, nd) {
+      if (tpl === 'kaki4') {
+        if (nv > legLine) {
+          var df = Math.abs(nu - J.front[0]), db = Math.abs(nu - J.back[0]);
+          if (Math.min(df, db) < 0.12 || nv > legLine + 0.08) {
+            var fr = df < db, nearSide = side ? nd > 0.5 : nu < 0.5;
+            return (fr ? 'F' : 'B') + (nearSide ? 'n' : 'f') + (nv > (fr ? kneeF : kneeB) ? 'L' : 'U');
+          }
+        }
+        if ((nu - J.neck[0]) * dir > 0 && nv < J.neck[1] + 0.08) return 'head';
+        var st = (J.tail[0] - nu) * dir;
+        if (st > 0) return tailSeg(st, 3);
+        return 'body';
+      }
+      if (tpl === 'ekor') {
+        if (nv < J.neck[1]) {
+          if (nv < J.earL[1] + 0.05 && nu < 0.5 && Math.abs(nu - J.earL[0]) < 0.13) return 'earL';
+          if (nv < J.earR[1] + 0.05 && nu >= 0.5 && Math.abs(nu - J.earR[0]) < 0.13) return 'earR';
+          if (Math.abs(nu - J.neck[0]) < (cfg.bodyW || 0.3) * 1.15) return 'head';
+        } else if (Math.abs(nu - J.neck[0]) <= (cfg.bodyW || 0.3) && nd >= (cfg.tailDepth == null ? 0.3 : cfg.tailDepth)) return 'body';
+        return tailSeg(Math.hypot(nu - J.tail[0], nv - J.tail[1]), 2);
+      }
+      if (tpl === 'ikan') {
+        var s2 = (J.tail[0] - nu) * dir;
+        if (s2 > 0) return tailSeg(s2, 2);
+        if ((nu - J.mid[0]) * dir < 0) return 'mid';
+        return 'body';
+      }
+      // benda: dasar, batang bawah, batang atas, bagian atas
+      if (nv > J.stem[1]) return 'body';
+      if (nv > (J.stem[1] + J.top[1]) / 2) return 'mid';
+      if (nv > J.top[1]) return 'mid2';
+      return 'top';
     }
 
-    // titik putar tiap bagian (koordinat model)
-    var JO = { body: new T.Vector3() };
-    Object.keys(D.parent).forEach(function (k) {
-      var jn = typeof PIVOT[k] === 'object' ? PIVOT[k][tpl] : PIVOT[k];
-      JO[k] = P(J[jn][0], J[jn][1]);
-    });
-    // susunan: mover (dasar: geser, miring, gepeng) > flipper (tengah: salto, berputar) > model
+    // tulang
+    var C0 = new T.Vector3(cx, (mn.y + mx.y) / 2, cz), defs = [{ name: 'base', parent: null, pos: new T.Vector3() }, { name: 'body', parent: 'base', pos: C0 }];
+    function bone(n, par, p) { defs.push({ name: n, parent: par, pos: p }); }
+    function lerpJ(a, b, f) { return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; }
+    if (tpl === 'kaki4') {
+      bone('head', 'body', P(J.neck[0], J.neck[1]));
+      [['F', J.front, kneeF], ['B', J.back, kneeB]].forEach(function (L) {
+        [['n', side ? 0.7 : null, 0.35], ['f', side ? 0.3 : null, 0.65]].forEach(function (S) {
+          var u = side ? L[1][0] : (S[0] === 'n' ? 0.35 : 0.65), d = side ? S[1] : (L[0] === 'F' ? 0.7 : 0.3);
+          bone(L[0] + S[0] + 'U', 'body', at(u, L[1][1], d)); bone(L[0] + S[0] + 'L', L[0] + S[0] + 'U', at(u, L[2], d));
+        });
+      });
+      var tp = [tipU, tipV];
+      bone('t1', 'body', P(J.tail[0], J.tail[1])); var j2 = lerpJ(J.tail, tp, 0.34), j3 = lerpJ(J.tail, tp, 0.67);
+      bone('t2', 't1', P(j2[0], j2[1])); bone('t3', 't2', P(j3[0], j3[1]));
+    } else if (tpl === 'ekor') {
+      bone('head', 'body', P(J.neck[0], J.neck[1]));
+      bone('earL', 'head', P(J.earL[0], J.earL[1] + 0.08)); bone('earR', 'head', P(J.earR[0], J.earR[1] + 0.08));
+      bone('t1', 'body', P(J.tail[0], J.tail[1])); var je = lerpJ(J.tail, [tipU, tipV], 0.5); bone('t2', 't1', P(je[0], je[1]));
+    } else if (tpl === 'ikan') {
+      bone('mid', 'body', P(J.mid[0], J.mid[1])); bone('t1', 'mid', P(J.tail[0], J.tail[1]));
+      var jf = lerpJ(J.tail, [tipU, tipV], 0.5); bone('t2', 't1', P(jf[0], jf[1]));
+    } else {
+      bone('mid', 'body', P(J.stem[0], J.stem[1])); var jm = lerpJ(J.stem, J.top, 0.5);
+      bone('mid2', 'mid', P(jm[0], jm[1])); bone('top', 'mid2', P(J.top[0], J.top[1]));
+    }
+    var debug = !!global.YFRig.debugColors;
+    var DC = { body: 0x4da3ff, base: 0x4da3ff, head: 0xff5c8a, earL: 0xffd6f0, earR: 0xffd6f0, t1: 0x00e5ff, t2: 0x00c4dd, t3: 0x00a3c0,
+               FnU: 0xb266ff, FnL: 0x9a4ee6, FfU: 0xc58cff, FfL: 0xa86bf0, BnU: 0xff8a3d, BnL: 0xe8732a, BfU: 0xffa766, BfL: 0xf0904a,
+               mid: 0x7cf0c8, mid2: 0x5fd9b0, top: 0xff9ed2 };
+    var sk = global.YFParted.skin(geo, mats, triMat, defs, hard, coord, { debugColors: debug ? DC : null, blend: 0.035 });
+    var G = sk.bones;
+    // susunan: mover (dasar: geser, miring, gepeng) > flipper (tengah: salto, berputar) > model berkulit lentur
     var root = new T.Group(), mover = new T.Group(), flipper = new T.Group(), content = new T.Group();
-    var base = new T.Vector3(cx, mn.y, cz), center = new T.Vector3(cx, (mn.y + mx.y) / 2, cz);
+    var base = new T.Vector3(cx, mn.y, cz), center = C0.clone();
     root.add(mover); mover.position.copy(base); mover.add(flipper);
     flipper.position.copy(center).sub(base); flipper.add(content); content.position.copy(center).negate();
-    var G = {}, debug = !!global.YFRig.debugColors;
-    ['body'].concat(Object.keys(D.parent)).forEach(function (k) {
-      var pv = new T.Group(); G[k] = pv;
-      var L = parts[k];
-      if (L) {
-        var gg = new T.BufferGeometry();
-        ['position', 'uv', 'normal', 'color'].forEach(function (n) { if (geo.attributes[n]) gg.setAttribute(n, geo.attributes[n]); });
-        var all = [];
-        L.forEach(function (S, m3) { if (!S) return; gg.addGroup(all.length, S.length, m3); for (var z = 0; z < S.length; z++) all.push(S[z]); });
-        gg.setIndex(all);
-        var m = new T.Mesh(gg, debug ? new T.MeshLambertMaterial({ color: COLORS[k] }) : mat);
-        m.position.copy(JO[k]).negate(); pv.add(m);
-      }
-    });
-    content.add(G.body);
-    Object.keys(D.parent).forEach(function (k) {
-      var par = D.parent[k];
-      G[par].add(G[k]); G[k].position.copy(JO[k]).sub(JO[par]);
-    });
-    var basePos = {}; Object.keys(G).forEach(function (k) { basePos[k] = G[k].position.clone(); });
+    content.add(sk.mesh);
 
     // ---- emoji melayang ----
     var fx = [], lastEmit = 0;
@@ -208,7 +239,7 @@
     function inPlane(g, a) { if (side) g.rotation.x = -a; else g.rotation.z = -a; }
     function update(time, dt, act, actT) {
       var f = MOVES[tpl][act], pose = f ? f(actT) : { head: Math.sin(time * 0.8) * 0.06, sy: 1 + Math.sin(time * 2) * 0.01 };
-      Object.keys(G).forEach(function (k) { G[k].rotation.set(0, 0, 0); G[k].scale.set(1, 1, 1); G[k].position.copy(basePos[k]); });
+      Object.keys(G).forEach(function (k) { G[k].rotation.set(0, 0, 0); G[k].scale.set(1, 1, 1); });
       mover.rotation.set(0, 0, 0); mover.scale.set(1, 1, 1); flipper.rotation.set(0, 0, 0);
       // seluruh badan
       var bx = (pose.bx || 0) * px, by = -(pose.by || 0) * px;
@@ -218,23 +249,43 @@
       if (side) mover.scale.set(sz, sy, sx); else mover.scale.set(sx, sy, sz);
       if (pose.flip) inPlane(flipper, pose.flip);
       if (pose.turn) flipper.rotation.y = pose.turn;
-      // bagian
-      ['head', 'legF', 'legB', 'earL', 'earR', 'mid', 'top', 'tail'].forEach(function (k) { if (G[k] && pose[k]) inPlane(G[k], pose[k]); });
+      if (G.head && pose.head) inPlane(G.head, pose.head);
       if (G.head && pose.headPitch) G.head.rotation.x = side ? G.head.rotation.x : pose.headPitch;
-      if (G.tail && pose.tailYaw) G.tail.rotation.y = pose.tailYaw;
-      if (G.mid && pose.midYaw) G.mid.rotation.y = pose.midYaw;
-      if (G.top) {
+      ['earL', 'earR', 'top'].forEach(function (k) { if (G[k] && pose[k]) inPlane(G[k], pose[k]); });
+      // pose sedikit terlambat untuk ruas berikutnya: ekor & badan ikan meliuk seperti gelombang
+      function late(dl) { return f ? f(Math.max(0, actT - dl)) : pose; }
+      if (tpl === 'kaki4') {
+        var kneeOf = function (a) { return dir * Math.abs(a) * 0.7; };
+        [['F', pose.legF || 0], ['B', pose.legB || 0]].forEach(function (L) {
+          var near = L[1], farA = pose.gait ? -L[1] : L[1];
+          inPlane(G[L[0] + 'nU'], near); inPlane(G[L[0] + 'nL'], kneeOf(near) + (pose.knee || 0) * dir);
+          inPlane(G[L[0] + 'fU'], farA); inPlane(G[L[0] + 'fL'], kneeOf(farA) + (pose.knee || 0) * dir);
+        });
+        ['t1', 't2', 't3'].forEach(function (k, i) {
+          var pl = i ? late(i * 0.1) : pose;
+          inPlane(G[k], (pl.tail || 0) * (i ? 0.45 : 1));
+          G[k].rotation.y = (pl.tailYaw || 0) * (1 + i * 0.3);
+        });
+      }
+      if (tpl === 'ekor') {
+        // ekor/sayap sebagai kipas: membuka (lebar), bergelombang (2 ruas), berputar
+        var sp = pose.tailSpread || 0, wv = pose.tailWave == null ? 0.06 : pose.tailWave, ws = pose.tailSp || 2;
+        G.t1.scale.set(Math.max(0.5, 1 + sp * 0.5), Math.max(0.7, 1 + sp * 0.15), 1);
+        inPlane(G.t1, Math.sin(time * ws) * wv);
+        inPlane(G.t2, Math.sin(time * ws - 0.9) * wv * 1.2);
+        if (sp < 0) G.t1.rotation.x = -sp * 0.6;
+        if (pose.tailSpin) G.t1.rotation.y = pose.tailSpin * Math.PI * 2;
+      }
+      if (tpl === 'ikan') {
+        if (pose.midYaw) G.mid.rotation.y = pose.midYaw;
+        G.t1.rotation.y = pose.tailYaw || 0;
+        G.t2.rotation.y = (late(0.12).tailYaw || 0) * 1.3;
+      }
+      if (tpl === 'benda') {
+        if (pose.mid) { inPlane(G.mid, pose.mid * 0.55); inPlane(G.mid2, pose.mid * 0.45); } // batang melengkung
         if (pose.topSpin) { if (side) G.top.rotation.x += pose.topSpin; else G.top.rotation.z += pose.topSpin; }
         if (pose.topPitch) G.top.rotation.x += pose.topPitch;
         if (pose.bloom) G.top.scale.setScalar(pose.bloom);
-      }
-      // ekor/sayap sebagai kipas: membuka (lebar), bergelombang, berputar
-      if (tpl === 'ekor' && G.tail) {
-        var sp = pose.tailSpread || 0, wv = pose.tailWave == null ? 0.06 : pose.tailWave, ws = pose.tailSp || 2;
-        G.tail.scale.set(Math.max(0.5, 1 + sp * 0.5), Math.max(0.7, 1 + sp * 0.15), 1);
-        inPlane(G.tail, Math.sin(time * ws) * wv);
-        if (sp < 0) G.tail.rotation.x = -sp * 0.6;
-        if (pose.tailSpin) G.tail.rotation.y = pose.tailSpin * Math.PI * 2;
       }
       if (pose.emit && time - lastEmit > pose.emit[1]) { lastEmit = time; emit(pose.emit[0], 1); }
       for (var i = fx.length - 1; i >= 0; i--) {
@@ -251,6 +302,7 @@
       emit: function (kind, n) { emit({ heart: '💗', star: '✨' }[kind] || kind, n); },
       update: update,
       dur: function (name) { return DUR[name] || 0; },
+      autoJoints: auto,
       moves: LIST[tpl]
     };
   }
