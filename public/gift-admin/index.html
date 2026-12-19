@@ -62,6 +62,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 #jed .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;pointer-events:none}
 .jm{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#fff;border:3px solid #00222A;box-shadow:0 0 0 2px #00E5FF;cursor:grab;touch-action:none;z-index:2}
 .jm.drag{background:#00E5FF}
+.jm.opt{width:18px;height:18px;margin:-9px 0 0 -9px;background:#FFC83D;border-color:#3A3018}
 .jm b{position:absolute;left:24px;top:0;white-space:nowrap;font-size:11px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-weight:600;pointer-events:none}
 .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:11.5px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 .hide{display:none!important}
@@ -109,7 +110,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
         <div class="hint" id="engHint"></div>
         <div id="jointBox" class="hide">
           <div class="seg" id="viewSeg" style="margin-top:8px"><button data-v="front">Tampak depan</button><button data-v="side">Tampak samping</button></div>
-          <div class="hint">Geser tiap titik ke sambungan karakter (tempat bagian itu berputar). Warna = bagian yang ikut bergerak.</div>
+          <div class="hint">Geser tiap titik ke sambungan karakter (tempat bagian itu berputar). Warna = bagian yang ikut bergerak. Titik <b style="color:#FFC83D">kuning</b> (lutut, ujung ekor) otomatis; geser kalau posisinya kurang pas. Sambungan dibuat lentur, jadi kulit melengkung halus.</div>
           <div id="jed"><canvas id="jcv"></canvas><div id="jmk"></div><div class="st" id="jMsg">Pilih model dulu</div></div>
           <div class="legend" id="jleg"></div>
           <div id="ekorOpts" class="hide">
@@ -441,17 +442,17 @@ var TPLS = {
     legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#ffc83d', 'lengan kiri'], ['#39d98a', 'lengan kanan'], ['#b266ff', 'kaki']] },
   kaki4: { icon: '🐕', name: 'Hewan berkaki 4', engine: 'rig',
     hint: 'Kucing, anjing, kuda, rubah biasa. Paling pas diatur dari tampak samping.',
-    labels: { neck: 'leher', front: 'bahu depan', back: 'pinggul belakang', tail: 'pangkal ekor' },
+    labels: { neck: 'leher', front: 'bahu depan', back: 'pinggul belakang', tail: 'pangkal ekor', kneeF: 'lutut depan', kneeB: 'lutut belakang', tailTip: 'ujung ekor' },
     legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#b266ff', 'kaki depan'], ['#ff8a3d', 'kaki belakang'], ['#00e5ff', 'ekor']] },
   ekor: { icon: '🦊', name: 'Berekor/bersayap', engine: 'rig',
     hint: 'Rubah roh, burung, naga. Ekor atau sayap bergerak sebagai kipas; telinga bisa berkedut.',
-    labels: { neck: 'leher', tail: 'pangkal ekor/sayap', earL: 'telinga kiri', earR: 'telinga kanan' },
+    labels: { neck: 'leher', tail: 'pangkal ekor/sayap', earL: 'telinga kiri', earR: 'telinga kanan', tailTip: 'ujung ekor/sayap' },
     legend: [['#ff5c8a', 'kepala'], ['#ffd6f0', 'telinga'], ['#4da3ff', 'badan'], ['#00e5ff', 'ekor/sayap']] },
   blob: { icon: '🟢', name: 'Tanpa lengan/kaki', engine: 'whole',
     hint: 'Bola, slime, hantu, buah, benda. Seluruh badan memantul, bergoyang seperti jeli, melayang, berguling. Tidak perlu titik sendi.' },
   ikan: { icon: '🐟', name: 'Ikan/ular', engine: 'rig',
     hint: 'Ikan, ular, belut. Badan meliuk dari kepala ke ekor. Atur dari tampak samping.',
-    labels: { mid: 'badan tengah', tail: 'pangkal ekor' },
+    labels: { mid: 'badan tengah', tail: 'pangkal ekor', tailTip: 'ujung ekor' },
     legend: [['#4da3ff', 'depan'], ['#7cf0c8', 'tengah'], ['#00e5ff', 'ekor']] },
   benda: { icon: '🌻', name: 'Benda/tanaman', engine: 'rig',
     hint: 'Bunga, mainan, lampu, pot. Batang bergoyang, bagian atas berputar atau mekar.',
@@ -551,8 +552,9 @@ function drawEditor() {
   sc.updateMatrixWorld(true);
   var bb = new THREE.Box3().setFromObject(sc);
   try {
+    ED.auto = {};
     if (T.engine === 'parted') { window.YFParted.debugColors = true; ED.obj = window.YFParted.build(sc, ED.tex, figPreset()).group; window.YFParted.debugColors = false; }
-    else { window.YFRig.debugColors = true; var r = window.YFRig.build(sc, ED.tex, rigCfg()); r.update(0, 0, 'Freeze', 0); ED.obj = r.group; window.YFRig.debugColors = false; }
+    else { window.YFRig.debugColors = true; var r = window.YFRig.build(sc, ED.tex, rigCfg()); r.update(0, 0, 'Freeze', 0); ED.obj = r.group; ED.auto = r.autoJoints || {}; window.YFRig.debugColors = false; }
   } catch (e) { $('jMsg').textContent = 'Gagal memotong model: ' + e.message; return; }
   ED.scene.add(ED.obj);
   // kamera ortografis pas dengan model; sumbu horizontal = x (depan) atau -z (samping)
@@ -573,10 +575,14 @@ function fromScreen(x, y) { var b = ED.box; return [((b.cu - b.vw / 2) + x / b.W
 function placeMarkers() {
   var mk = $('jmk'), J = F.joints[F.tpl], L = TPLS[F.tpl].labels || {};
   if (!ED.box || !J) { mk.innerHTML = ''; return; }
-  if (mk.dataset.tpl !== F.tpl + (F.views[F.tpl] || '')) {
-    mk.innerHTML = ''; mk.dataset.tpl = F.tpl + (F.views[F.tpl] || '');
-    Object.keys(J).forEach(function (n) {
+  // titik utama + titik tambahan (lutut, ujung ekor) yang posisinya otomatis sampai digeser
+  var keys = Object.keys(J).concat(Object.keys(ED.auto || {}).filter(function (k) { return !J[k] && L[k]; }));
+  var sig = F.tpl + (F.views[F.tpl] || '') + keys.length;
+  if (mk.dataset.tpl !== sig) {
+    mk.innerHTML = ''; mk.dataset.tpl = sig;
+    keys.forEach(function (n) {
       var d = document.createElement('div'); d.className = 'jm'; d.dataset.n = n; d.innerHTML = '<b>' + (L[n] || n) + '</b>';
+      if (!J[n]) d.classList.add('opt');
       d.addEventListener('pointerdown', function (e) { e.preventDefault(); d.setPointerCapture(e.pointerId); d.classList.add('drag'); d.dataset.drag = '1'; });
       d.addEventListener('pointermove', function (e) {
         if (!d.dataset.drag) return;
@@ -588,7 +594,7 @@ function placeMarkers() {
       mk.appendChild(d);
     });
   }
-  mk.querySelectorAll('.jm').forEach(function (d) { var p = J[d.dataset.n], xy = toScreen(p[0], p[1]); d.style.left = xy[0] + 'px'; d.style.top = xy[1] + 'px'; });
+  mk.querySelectorAll('.jm').forEach(function (d) { var p = J[d.dataset.n] || (ED.auto || {})[d.dataset.n]; if (!p) return; var xy = toScreen(p[0], p[1]); d.style.left = xy[0] + 'px'; d.style.top = xy[1] + 'px'; });
 }
 window.addEventListener('resize', scheduleEditor);
 $('flip').onclick = function () { F.yaw = F.yaw ? 0 : Math.PI; rebuild(); };

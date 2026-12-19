@@ -176,6 +176,64 @@
     return grp;
   }
 
+  /**
+   * Kulit lentur (skinning) untuk model tanpa tulang.
+   * defs: [{name, parent, pos:Vector3}] (koordinat model), hard(nu,nv,nd) -> nama tulang (pembagian tegas),
+   * coord(i) -> [nu,nv,nd] koordinat ternormalisasi titik ke-i. Pembagian tegas "dikaburkan" dengan mengambil
+   * contoh di sekitar tiap titik (radius w), jadi titik di dekat sambungan dibagi halus ke dua tulang:
+   * kulit melentur, tidak patah seperti potongan kaku.
+   */
+  function skin(geo, mats, triMat, defs, hard, coord, opt) {
+    opt = opt || {};
+    var w = opt.blend == null ? 0.03 : opt.blend, n = geo.attributes.position.count;
+    var bones = {}, list = [], idx = {};
+    defs.forEach(function (d) {
+      var b = new T.Bone(); b.name = d.name; b.userData.abs = d.pos.clone(); bones[d.name] = b; idx[d.name] = list.length; list.push(b);
+      var par = d.parent ? bones[d.parent] : null;
+      if (par) { par.add(b); b.position.copy(d.pos).sub(par.userData.abs); } else b.position.copy(d.pos);
+    });
+    var SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), off = [-w, 0, w], cnt = {};
+    var col = opt.debugColors ? new Float32Array(n * 3) : null, tmp = new T.Color();
+    for (var i = 0; i < n; i++) {
+      var c = coord(i), names = [];
+      for (var a = 0; a < 3; a++) for (var b2 = 0; b2 < 3; b2++) {
+        var nm = hard(c[0] + off[a], c[1] + off[b2], c[2]);
+        if (idx[nm] == null) nm = defs[0].name;
+        if (!cnt[nm]) { cnt[nm] = 0; names.push(nm); } cnt[nm]++;
+      }
+      names.sort(function (x, y) { return cnt[y] - cnt[x]; });
+      var top = names.slice(0, 4), tot = 0;
+      top.forEach(function (k) { tot += cnt[k]; });
+      top.forEach(function (k, j) { SI[i * 4 + j] = idx[k]; SW[i * 4 + j] = cnt[k] / tot; });
+      if (col) {
+        var r = 0, g = 0, bb = 0;
+        top.forEach(function (k) { tmp.setHex(opt.debugColors[k] || 0x4da3ff); var f = cnt[k] / tot; r += tmp.r * f; g += tmp.g * f; bb += tmp.b * f; });
+        col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = bb;
+      }
+      names.forEach(function (k) { cnt[k] = 0; });
+    }
+    var gg = new T.BufferGeometry();
+    ['position', 'uv', 'normal', 'color'].forEach(function (k) { if (geo.attributes[k]) gg.setAttribute(k, geo.attributes[k]); });
+    if (col) gg.setAttribute('color', new T.BufferAttribute(col, 3));
+    gg.setAttribute('skinIndex', new T.Uint16BufferAttribute(SI, 4));
+    gg.setAttribute('skinWeight', new T.Float32BufferAttribute(SW, 4));
+    // indeks dikelompokkan per material sumber
+    var I = geo.index.array, byM = {}, M = triMat;
+    for (var t = 0; t < I.length / 3; t++) (byM[M[t]] = byM[M[t]] || []).push(t);
+    var NI = new Uint32Array(I.length), z = 0, keys = Object.keys(byM);
+    keys.forEach(function (k) { var L = byM[k], st = z; L.forEach(function (tt) { NI[z++] = I[tt * 3]; NI[z++] = I[tt * 3 + 1]; NI[z++] = I[tt * 3 + 2]; }); gg.addGroup(st, z - st, +k); });
+    gg.setIndex(new T.BufferAttribute(NI, 1));
+    var mm;
+    if (col) mm = new T.MeshLambertMaterial({ vertexColors: true, skinning: true });
+    else mm = mats.map(function (m0) { var m1 = m0.clone(); m1.skinning = true; return m1; });
+    var mesh = new T.SkinnedMesh(gg, col || mm.length > 1 ? mm : mm[0]);
+    if (!col && mm.length === 1) gg.clearGroups();
+    mesh.frustumCulled = false;
+    mesh.add(list[0]); mesh.updateMatrixWorld(true);
+    mesh.bind(new T.Skeleton(list));
+    return { mesh: mesh, bones: bones, list: list };
+  }
+
   function smoothNormals(geo) {
     var pa = geo.attributes.position.array, ix = geo.index.array, n = pa.length / 3, key = new Map(), grp = new Int32Array(n), cnt = 0;
     for (var i = 0; i < n; i++) {
@@ -209,38 +267,46 @@
     var mn = geo.boundingBox.min, mx = geo.boundingBox.max, Wd = mx.x - mn.x, Hd = mx.y - mn.y;
     function P(nx, ny) { return new T.Vector3(mn.x + nx * Wd, mx.y - ny * Hd, 0); }
 
-    // ---- potong per bagian ----
-    var pos = geo.attributes.position.array, idx = geo.index.array;
-    var parts = { head: [], torso: [], armL: [], armR: [], legL: [], legR: [] };
-    for (var t = 0; t < idx.length; t += 3) {
-      var a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-      var nx = ((pos[a] + pos[b] + pos[c]) / 3 - mn.x) / Wd, ny = (mx.y - (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3) / Hd, p;
-      var arm = C.arm(nx, ny);
-      if (ny < C.headBottom) p = 'head';
-      else if (arm < 0) p = 'armL';
-      else if (arm > 0) p = 'armR';
-      else if (ny > C.legTop) p = nx < 0.5 ? 'legL' : 'legR';
-      else p = 'torso';
-      var mi2 = triMat[t / 3], L = parts[p][mi2] || (parts[p][mi2] = []);
-      L.push(idx[t], idx[t + 1], idx[t + 2]);
-    }
+    // ---- kulit lentur: tulang di tiap sendi (+ siku & lutut otomatis) ----
+    var pos = geo.attributes.position.array, nV = pos.length / 3;
+    function nxy(i) { return [(pos[i * 3] - mn.x) / Wd, (mx.y - pos[i * 3 + 1]) / Hd, 0]; }
     var JO = {};
     Object.keys(C.joints).forEach(function (k) { JO[k] = P(C.joints[k][0], C.joints[k][1]); });
-    var root = new T.Group(), body = new T.Group(); root.add(body);
-    var G = {};
-    Object.keys(parts).forEach(function (k) {
-      var gg = new T.BufferGeometry();
-      ['position', 'uv', 'normal', 'color'].forEach(function (n) { if (geo.attributes[n]) gg.setAttribute(n, geo.attributes[n]); });
-      var all = [];
-      parts[k].forEach(function (L, mi3) { if (!L) return; gg.addGroup(all.length, L.length, mi3); for (var z = 0; z < L.length; z++) all.push(L[z]); });
-      gg.setIndex(all);
-      // Mode periksa potongan (panel pembuat): tiap bagian diberi warna sendiri
-      var pm = global.YFParted && global.YFParted.debugColors ? new T.MeshLambertMaterial({ color: { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, armR: 0x39d98a, legL: 0xb266ff, legR: 0xff8a3d }[k] }) : mat;
-      var m = new T.Mesh(gg, pm); m.position.copy(JO[k]).negate();
-      var pv = new T.Group(); pv.position.copy(JO[k]); pv.add(m); body.add(pv); G[k] = pv;
-    });
-    // kepala & lengan ikut badan
-    ['head', 'armL', 'armR'].forEach(function (k) { body.remove(G[k]); G.torso.add(G[k]); G[k].position.sub(JO.torso); });
+    // ujung lengan (untuk siku) & ujung kaki (untuk lutut)
+    var armEnd = { L: C.headBottom, R: C.headBottom };
+    for (var i0 = 0; i0 < nV; i0++) { var q = nxy(i0), ar = q[1] >= C.headBottom ? C.arm(q[0], q[1]) : 0; if (ar < 0 && q[1] > armEnd.L) armEnd.L = q[1]; if (ar > 0 && q[1] > armEnd.R) armEnd.R = q[1]; }
+    var elbowV = { L: (C.joints.armL[1] + armEnd.L) / 2, R: (C.joints.armR[1] + armEnd.R) / 2 }, elbowX = { L: 0, R: 0 }, ec = { L: 0, R: 0 };
+    for (var i1 = 0; i1 < nV; i1++) {
+      var q1 = nxy(i1); if (q1[1] < C.headBottom) continue; var a1 = C.arm(q1[0], q1[1]);
+      if (a1 < 0 && Math.abs(q1[1] - elbowV.L) < 0.03) { elbowX.L += q1[0]; ec.L++; }
+      if (a1 > 0 && Math.abs(q1[1] - elbowV.R) < 0.03) { elbowX.R += q1[0]; ec.R++; }
+    }
+    elbowX.L = ec.L ? elbowX.L / ec.L : C.joints.armL[0]; elbowX.R = ec.R ? elbowX.R / ec.R : C.joints.armR[0];
+    var kneeV = C.legTop + (1 - C.legTop) * 0.5;
+    function hard(nx, ny) {
+      if (ny < C.headBottom) return 'head';
+      var arm = C.arm(nx, ny);
+      if (arm < 0) return ny > elbowV.L ? 'foreL' : 'armL';
+      if (arm > 0) return ny > elbowV.R ? 'foreR' : 'armR';
+      if (ny > C.legTop) return nx < 0.5 ? (ny > kneeV ? 'shinL' : 'legL') : (ny > kneeV ? 'shinR' : 'legR');
+      return 'torso';
+    }
+    var zc = (mn.z + mx.z) / 2;
+    function at(u, v) { var p = P(u, v); p.z = zc; return p; }
+    var defs = [
+      { name: 'base', parent: null, pos: new T.Vector3(0, 0, 0) },
+      { name: 'torso', parent: 'base', pos: JO.torso },
+      { name: 'head', parent: 'torso', pos: JO.head },
+      { name: 'armL', parent: 'torso', pos: JO.armL }, { name: 'foreL', parent: 'armL', pos: at(elbowX.L, elbowV.L) },
+      { name: 'armR', parent: 'torso', pos: JO.armR }, { name: 'foreR', parent: 'armR', pos: at(elbowX.R, elbowV.R) },
+      { name: 'legL', parent: 'base', pos: JO.legL }, { name: 'shinL', parent: 'legL', pos: at(C.joints.legL[0], kneeV) },
+      { name: 'legR', parent: 'base', pos: JO.legR }, { name: 'shinR', parent: 'legR', pos: at(C.joints.legR[0], kneeV) }
+    ];
+    var debug = global.YFParted && global.YFParted.debugColors;
+    var sk = skin(geo, mats, triMat, defs, hard, nxy, { debugColors: debug ? { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, foreL: 0xffc83d, armR: 0x39d98a, foreR: 0x39d98a, legL: 0xb266ff, shinL: 0xb266ff, legR: 0xff8a3d, shinR: 0xff8a3d, base: 0x4da3ff } : null });
+    var root = new T.Group(), body = new T.Group(); root.add(body); body.add(sk.mesh);
+    var G = sk.bones;
+    JO.base = new T.Vector3();
 
     // ---- mata, lampu dada, antena, api roket ----
     var full = new T.Mesh(geo, mat), rc = new T.Raycaster();
@@ -286,7 +352,7 @@
     var blinkAt = 1.5, lastFx = 0;
     function update(t, dt, act, at) {
       var a = ALIAS[act] || act;
-      ['head', 'armL', 'armR', 'legL', 'legR', 'torso'].forEach(function (k) { G[k].rotation.set(0, 0, 0); });
+      ['head', 'armL', 'armR', 'legL', 'legR', 'torso', 'foreL', 'foreR', 'shinL', 'shinR'].forEach(function (k) { G[k].rotation.set(0, 0, 0); });
       body.position.set(0, 0, 0); body.rotation.set(0, 0, 0);
       var br = Math.sin(t * 2.2); body.scale.set(1, 1 + br * 0.008, 1);
       var eye = 'open';
@@ -342,6 +408,10 @@
       if (a === 'kiss') { var kp = Math.min(1, at / 0.5); G.armR.rotation.x = -2.2 * (at < 1.1 ? kp : Math.max(0, 1 - (at - 1.1) * 3)); G.armR.rotation.z = -0.3; G.head.rotation.z = -0.1; eye = 'happy'; if (at > 1.1 && t - lastFx > 2) { lastFx = t; emit('kiss', 3); } }
       if (a === 'angry') { G.armL.rotation.x = G.armR.rotation.x = -0.5; G.armL.rotation.z = 0.9; G.armR.rotation.z = -0.9; G.head.rotation.y = Math.sin(t * 2) * 0.4; body.position.x = Math.sin(t * 30) * 0.006; eye = 'sad'; if (t - lastFx > 0.8) { lastFx = t; emit('angry', 1); } }
       if (a === 'star') { var sp = Math.min(1, at / 0.4); G.armL.rotation.z = -2.2 * sp; G.armR.rotation.z = 2.2 * sp; G.legL.rotation.z = 0.25 * sp; G.legR.rotation.z = -0.25 * sp; body.position.y = 0.05 * sp; eye = 'happy'; if (t - lastFx > 0.3) { lastFx = t; emit('star', 2); } }
+      // siku & lutut mengikuti lengan/kaki: lutut menekuk ke belakang, lengan atas yang terangkat membuat lengan bawah ikut melengkung
+      G.shinL.rotation.x = Math.abs(G.legL.rotation.x) * 0.75; G.shinR.rotation.x = Math.abs(G.legR.rotation.x) * 0.75;
+      G.foreL.rotation.z = G.armL.rotation.z * 0.18; G.foreR.rotation.z = G.armR.rotation.z * 0.18;
+      G.foreL.rotation.x = Math.min(0, G.armL.rotation.x) * 0.25; G.foreR.rotation.x = Math.min(0, G.armR.rotation.x) * 0.25;
       flames.forEach(function (f) {
         var on = a === 'fly' && body.position.y > 0.05; f.visible = on;
         if (on) { var fl = 0.8 + Math.random() * 0.35; f.scale.set(Wd * 0.16 * fl, Wd * 0.3 * fl, 1); }
@@ -371,5 +441,5 @@
     };
   }
 
-  global.YFParted = { build: build, lite: lite, merge: mergeScene, smooth: smoothNormals, debugColors: false };
+  global.YFParted = { build: build, lite: lite, merge: mergeScene, smooth: smoothNormals, skin: skin, debugColors: false };
 })(window);
