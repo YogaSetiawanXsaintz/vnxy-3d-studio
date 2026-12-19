@@ -51,7 +51,7 @@ var YF3D = (function () {
                  Jump: 'Lompat', Eat: 'Makan', Look: 'Mengintai', Sound: 'Bersuara', Attack: 'Menyerang',
                  Wave: 'Melambai', Dance: 'Menari', Selfie: 'Selfie', Clap: 'Tepuk tangan', Shy: 'Malu', Hug: 'Peluk',
                  Sleep: 'Tidur', Love: 'Kirim cinta', Thumb: '👍 Jempol', Pout: '😗 Cemberut', Rose: '🌹 Kasih mawar',
-                 Nod: '🙂 Mengangguk', Salute: '🫡 Hormat', Shock: '😲 Kaget', Sad: '😢 Sedih', Fly: '🚀 Terbang', Robo: '🤖 Joget robot', Spin: '🌀 Berputar', Bow: '🙇 Membungkuk', Cheer: '🙌 Sorak', Think: '🤔 Berpikir', Laugh: '😂 Tertawa', Kiss: '😘 Cium jauh', Angry: '😤 Ngambek', Star: '✨ Berkilau' };
+                 Nod: '🙂 Mengangguk', Salute: '🫡 Hormat', Shock: '😲 Kaget', Sad: '😢 Sedih', Fly: '🚀 Terbang', Robo: '🤖 Joget robot', Bounce: '🟢 Pantul jeli', Jelly: '🍮 Goyang jeli', Float: '👻 Melayang', Roll: '🔵 Berguling', Shake: '🙅 Geleng', Peek: '🫣 Mengintip', Flip: '🤸 Salto', Shy: '😳 Malu', Spin: '🌀 Berputar', Bow: '🙇 Membungkuk', Cheer: '🙌 Sorak', Think: '🤔 Berpikir', Laugh: '😂 Tertawa', Kiss: '😘 Cium jauh', Angry: '😤 Ngambek', Star: '✨ Berkilau' };
   LABELS.Dance = LABELS.Dance || 'Menari';
   /** Nama aksi mesin chibi untuk tiap efek + lama aksi (detik, lalu kembali Diam). */
   var CHIBI_ACT = { Idle: 'idle', Walk: 'walk', Trot: 'walk', Run: 'run', Jump: 'jump', Wave: 'wave', Dance: 'dance',
@@ -312,7 +312,7 @@ var YF3D = (function () {
 
     // Emoji melayang untuk model utuh (gift online & hewan tanpa mesin chibi)
     var floaters = [], lastEmit = 0;
-    var EMO = { Love: '💗', Sleep: '💤', Dance: '🎵', Kiss: '😘', Laugh: '😂', Angry: '💢', Star: '✨', Think: '❓', Cheer: '🎉', Wave: '👋' };
+    var EMO = { Love: '💗', Sleep: '💤', Dance: '🎵', Kiss: '😘', Laugh: '😂', Angry: '💢', Star: '✨', Think: '❓', Cheer: '🎉', Wave: '👋', Shy: '💗', Float: '✨', Jelly: '💦' };
     function emitEmoji(txt) {
       if (!size) return;
       var c = document.createElement('canvas'); c.width = c.height = 96; var g = c.getContext('2d');
@@ -368,6 +368,7 @@ var YF3D = (function () {
 
       // ---- Gerak buatan ----
       var h = size ? size.y : 1;
+      var hb = h / 1.15 / 2; // setengah tinggi asli (titik putar ada di tengah model)
       hop.position.set(0, 0, 0); hop.rotation.set(0, 0, 0); hop.scale.set(1, 1, 1);
       var calm = state.fx === 'Idle' || state.fx === 'Look';
       if (style === 'lucu' && calm) { // memantul imut
@@ -402,6 +403,33 @@ var YF3D = (function () {
         if (spd) { // jalan bergoyang khas bebek
           hop.rotation.z = Math.sin(t * spd) * 0.16;
           hop.position.y += Math.abs(Math.sin(t * spd)) * h * 0.04;
+        // ---- gerak untuk karakter tanpa lengan / kaki (bola, jeli, hantu, ikan, benda) ----
+        } else if (state.fx === 'Bounce') { // memantul gepeng-memanjang, dasar tetap di lantai
+          var bp = (t * 1.6) % 1, up = bp < 0.18 ? 0 : Math.sin((bp - 0.18) / 0.82 * Math.PI);
+          var sq = bp < 0.18 ? Math.sin(bp / 0.18 * Math.PI) : 0;
+          var sy = 1 - sq * 0.28 + up * 0.08, sxz = 1 + sq * 0.2 - up * 0.04;
+          hop.scale.set(sxz, sy, sxz); hop.position.y += (sy - 1) * hb + up * h * 0.3;
+        } else if (state.fx === 'Jelly') { // bergoyang seperti agar-agar
+          var jw = Math.sin(t * 9), jy = 1 + jw * 0.09;
+          hop.scale.set(1 - jw * 0.07, jy, 1 - jw * 0.07); hop.position.y += (jy - 1) * hb; hop.rotation.z = Math.sin(t * 4.5) * 0.06;
+        } else if (state.fx === 'Float') { // melayang naik-turun seperti hantu
+          hop.position.y += h * (0.12 + Math.sin(t * 1.8) * 0.06); hop.rotation.z = Math.sin(t * 1.2) * 0.1; hop.position.x = Math.sin(t * 0.9) * h * 0.05;
+        } else if (state.fx === 'Roll') { // berguling ke samping lalu kembali
+          var rq = Math.min(1, (now - state.fxAt) / 2400), rr = Math.sin(rq * Math.PI);
+          hop.rotation.z = -rq * Math.PI * 2; hop.position.x = rr * h * 0.35; hop.position.y += Math.abs(Math.sin(rq * Math.PI * 2)) * h * 0.06;
+        } else if (state.fx === 'Nod') { // mengangguk (seluruh badan)
+          hop.rotation.x = Math.max(0, Math.sin(t * 6)) * 0.22;
+        } else if (state.fx === 'Shake') { // geleng-geleng
+          var sk = Math.max(0, 1 - (now - state.fxAt) / 1600); hop.rotation.y = Math.sin(t * 16) * 0.45 * sk;
+        } else if (state.fx === 'Peek') { // tenggelam lalu mengintip muncul
+          var pq = Math.min(1, (now - state.fxAt) / 2600), dn = pq < 0.3 ? pq / 0.3 : pq < 0.6 ? 1 : 1 - (pq - 0.6) / 0.4;
+          var py = 1 - dn * 0.55; hop.scale.set(1 + dn * 0.08, py, 1 + dn * 0.08); hop.position.y += (py - 1) * hb;
+          if (pq > 0.6 && pq < 0.9) hop.rotation.z = Math.sin(t * 10) * 0.08;
+        } else if (state.fx === 'Flip') { // salto ke belakang
+          var fq = Math.min(1, (now - state.fxAt) / 1300);
+          hop.rotation.x = -fq * Math.PI * 2; hop.position.y += Math.sin(fq * Math.PI) * h * 0.45;
+        } else if (state.fx === 'Shy') { // malu: mengecil sambil bergoyang pelan
+          hop.scale.setScalar(0.9 + Math.sin(t * 2) * 0.015); hop.position.y += -0.1 * hb; hop.rotation.z = Math.sin(t * 2.4) * 0.1; hop.rotation.y = 0.35;
         } else if (state.fx === 'Spin') { // berputar sekali lalu diam
           hop.rotation.y = Math.min(1, (now - state.fxAt) / 1600) * Math.PI * 2;
           hop.position.y += Math.sin(Math.min(1, (now - state.fxAt) / 1600) * Math.PI) * h * 0.08;
@@ -437,6 +465,8 @@ var YF3D = (function () {
       // efek gift berakhir sendiri (kecuali gerak terus-menerus)
       if (!chibi && CHIBI_DUR[CHIBI_ACT[state.fx]] && ['Spin', 'Bow', 'Kiss', 'Star', 'Cheer', 'Think', 'Laugh', 'Angry'].indexOf(state.fx) >= 0 &&
           now - state.fxAt > CHIBI_DUR[CHIBI_ACT[state.fx]] * 1000) state.fx = 'Idle';
+      var ONCE = { Roll: 2.5, Shake: 1.7, Peek: 2.7, Flip: 1.5 };
+      if (!chibi && ONCE[state.fx] && now - state.fxAt > ONCE[state.fx] * 1000) state.fx = 'Idle';
       for (var fi = floaters.length - 1; fi >= 0; fi--) {
         var fo = floaters[fi], u = fo.userData; u.t += dt;
         fo.position.y += dt * (size ? size.y * 0.35 : 0.5); fo.position.x += u.vx * dt; fo.material.opacity = Math.max(0, 1 - u.t / 1.6);

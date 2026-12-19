@@ -95,7 +95,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
         <input id="tex" type="file" accept="image/jpeg,image/png,image/webp">
 
         <label>2 · Cara bergerak</label>
-        <div class="seg" id="engSeg"><button data-e="whole" class="on">Badan utuh (semua model)</button><button data-e="parted">Dipotong: kepala, lengan, kaki</button></div>
+        <div class="seg" id="engSeg"><button data-e="whole" class="on">Badan utuh</button><button data-e="blob">Tanpa lengan/kaki</button><button data-e="parted">Dipotong: kepala, lengan, kaki</button></div>
         <div class="hint" id="engHint">Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.</div>
         <div id="cuts" class="hide">
           <div class="hint">Atur garis potong sampai warnanya pas: <span style="color:#ff5c8a">kepala</span>, <span style="color:#4da3ff">badan</span>, <span style="color:#ffc83d">lengan kiri</span>, <span style="color:#39d98a">lengan kanan</span>, <span style="color:#b266ff">kaki</span>.</div>
@@ -168,6 +168,7 @@ var BUCKET = 'gift-assets';
 var $ = function (id) { return document.getElementById(id); };
 var tok = sessionStorage.getItem('yf_gift_tok') || '';
 var FX_WHOLE = ['Wave', 'Dance', 'Love', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Star', 'Angry', 'Jump', 'Walk', 'Run', 'Sleep', 'Sound'];
+var FX_BLOB = ['Bounce', 'Jelly', 'Float', 'Roll', 'Nod', 'Shake', 'Peek', 'Flip', 'Shy', 'Spin', 'Love', 'Kiss', 'Laugh', 'Star', 'Angry', 'Dance', 'Sleep', 'Sound'];
 var FX_PARTED = ['Wave', 'Nod', 'Dance', 'Robo', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Clap', 'Salute', 'Love', 'Star', 'Fly', 'Shock', 'Sad', 'Angry', 'Sleep', 'Jump', 'Walk'];
 var LBL = YF3D.LABELS;
 LBL.Sound = 'Bersuara (lompat kecil)';
@@ -308,6 +309,8 @@ function editGift(g) {
   var c = g.chars[0] || {};
   resetForm();
   F.editId = g.id; F.folder = g.folder; F.key = c.key; F.engine = c.engine || 'whole'; F.yaw = +c.yaw || 0;
+  // mode "tanpa lengan/kaki" disimpan sebagai model utuh; dikenali dari gerakannya
+  if (F.engine === 'whole' && (c.fx || []).some(function (k) { return ['Bounce', 'Jelly', 'Float', 'Roll', 'Peek', 'Flip'].indexOf(k) >= 0; })) F.engine = 'blob';
   F.preset = c.preset ? JSON.parse(JSON.stringify(c.preset)) : JSON.parse(JSON.stringify(DEF_PRESET));
   if (!F.preset.arm) F.preset.arm = JSON.parse(JSON.stringify(DEF_PRESET.arm));
   F.fx = (c.fx || []).filter(function (k) { return k !== 'Idle'; }); F.oldChar = c;
@@ -384,8 +387,10 @@ function setEngine(e, keepFx) {
   $('cuts').classList.toggle('hide', e !== 'parted');
   $('engHint').textContent = e === 'parted'
     ? 'Model dipotong jadi kepala, badan, 2 lengan, 2 kaki lalu digerakkan (melambai, hormat, terbang, joget robot…). Cocok untuk figur berdiri tegak dengan lengan agak terpisah dari badan.'
+    : e === 'blob'
+    ? 'Untuk karakter tanpa lengan atau kaki: bola, jeli/slime, hantu, ikan, buah, boneka, benda. Badannya memantul gepeng-memanjang, bergoyang seperti agar-agar, melayang, berguling, salto, mengintip.'
     : 'Seluruh model bergerak bersama: bernapas, melompat, menari, berjalan bergoyang. Cocok untuk hewan, benda, atau figur yang lengannya menempel.';
-  var all = e === 'parted' ? FX_PARTED : FX_WHOLE;
+  var all = e === 'parted' ? FX_PARTED : e === 'blob' ? FX_BLOB : FX_WHOLE;
   if (!keepFx) F.fx = all.slice();
   F.fx = F.fx.filter(function (k) { return all.indexOf(k) >= 0; });
   $('fxPick').innerHTML = '';
@@ -477,7 +482,7 @@ $('save').onclick = function () {
   if (!F.editId && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
   if (code && code.replace(/\s/g, '').length < 6) return say(msg, 'Kode gift minimal 6 huruf.', 'bad');
   var btn = $('save'); btn.disabled = true;
-  var folder, ch = { key: F.key, name: name, sound: $('csound').value.trim() || 'Hai! 🎁', engine: F.engine, yaw: F.yaw,
+  var folder, ch = { key: F.key, name: name, sound: $('csound').value.trim() || 'Hai! 🎁', engine: F.engine === 'parted' ? 'parted' : 'whole', yaw: F.yaw,
                      fx: ['Idle'].concat(F.fx) };
   if (F.engine === 'parted') ch.preset = F.preset;
   var old = F.oldChar || {}, uploads = [], v = rnd(3);
