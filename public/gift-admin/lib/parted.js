@@ -371,5 +371,5 @@
     };
   }
 
-  global.YFParted = { build: build, lite: lite, debugColors: false };
+  global.YFParted = { build: build, lite: lite, merge: mergeScene, smooth: smoothNormals, debugColors: false };
 })(window);
