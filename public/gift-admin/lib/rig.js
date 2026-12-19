@@ -147,6 +147,33 @@
     var auto = {};
     if (tpl === 'kaki4') { auto.kneeF = [J.front[0], kneeF]; auto.kneeB = [J.back[0], kneeB]; }
     if (J.tail) auto.tailTip = [tipU, tipV];
+    // Pemisah kaki kiri/kanan: dicari dari celah di antara dua kaki (bukan selalu di tengah badan).
+    // Kalau dua kaki menyatu (tidak ada celah), sepasang kaki itu digerakkan bersama supaya tidak terbelah.
+    var split = { F: 0.5, B: 0.5 }, fused = { F: false, B: false };
+    if (tpl === 'kaki4') {
+      var vals = { F: [], B: [] };
+      for (var i2 = 0; i2 < nV; i2++) {
+        var c2 = coord(i2); if (c2[1] < legLine + 0.04) continue;
+        var df2 = Math.abs(c2[0] - J.front[0]), db2 = Math.abs(c2[0] - J.back[0]);
+        if (Math.min(df2, db2) > 0.12) continue;
+        vals[df2 < db2 ? 'F' : 'B'].push(side ? c2[2] : c2[0]);
+      }
+      ['F', 'B'].forEach(function (k) {
+        var v = vals[k]; if (v.length < 20) { fused[k] = true; return; }
+        v.sort(function (x, y) { return x - y; });
+        var a1 = v[Math.floor(v.length * 0.2)], a2 = v[Math.floor(v.length * 0.8)];
+        for (var it = 0; it < 10; it++) {          // 2 kelompok (kaki dekat & kaki jauh)
+          var m = (a1 + a2) / 2, s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+          v.forEach(function (x) { if (x < m) { s1 += x; n1++; } else { s2 += x; n2++; } });
+          if (!n1 || !n2) break; a1 = s1 / n1; a2 = s2 / n2;
+        }
+        var mid = (a1 + a2) / 2, gapN = 0;
+        v.forEach(function (x) { if (Math.abs(x - mid) < 0.03) gapN++; });
+        // menyatu bila pusat dua kelompok terlalu dekat atau banyak titik tepat di garis pemisah
+        fused[k] = a2 - a1 < (side ? 0.16 : 0.08) || gapN > v.length * 0.06;
+        split[k] = mid;
+      });
+    }
     function tailSeg(s, n) { var f = s / maxS; return n === 3 ? (f < 0.34 ? 't1' : f < 0.67 ? 't2' : 't3') : (f < 0.5 ? 't1' : 't2'); }
 
     // pembagian tegas per titik (lalu dikaburkan oleh YFParted.skin jadi sambungan lentur)
@@ -155,7 +182,7 @@
         if (nv > legLine) {
           var df = Math.abs(nu - J.front[0]), db = Math.abs(nu - J.back[0]);
           if (Math.min(df, db) < 0.12 || nv > legLine + 0.08) {
-            var fr = df < db, nearSide = side ? nd > 0.5 : nu < 0.5;
+            var fr = df < db, pk = fr ? 'F' : 'B', nearSide = fused[pk] || (side ? nd > split[pk] : nu < split[pk]);
             return (fr ? 'F' : 'B') + (nearSide ? 'n' : 'f') + (nv > (fr ? kneeF : kneeB) ? 'L' : 'U');
           }
         }
@@ -192,8 +219,9 @@
     if (tpl === 'kaki4') {
       bone('head', 'body', P(J.neck[0], J.neck[1]));
       [['F', J.front, kneeF], ['B', J.back, kneeB]].forEach(function (L) {
-        [['n', side ? 0.7 : null, 0.35], ['f', side ? 0.3 : null, 0.65]].forEach(function (S) {
-          var u = side ? L[1][0] : (S[0] === 'n' ? 0.35 : 0.65), d = side ? S[1] : (L[0] === 'F' ? 0.7 : 0.3);
+        [['n', side ? Math.min(0.95, split[L[0]] + 0.2) : null], ['f', side ? Math.max(0.05, split[L[0]] - 0.2) : null]].forEach(function (S) {
+          var u = side ? L[1][0] : (S[0] === 'n' ? split[L[0]] - 0.15 : split[L[0]] + 0.15), d = side ? S[1] : (L[0] === 'F' ? 0.7 : 0.3);
+          if (fused[L[0]]) d = side ? 0.5 : d;
           bone(L[0] + S[0] + 'U', 'body', at(u, L[1][1], d)); bone(L[0] + S[0] + 'L', L[0] + S[0] + 'U', at(u, L[2], d));
         });
       });
@@ -213,7 +241,7 @@
     }
     var debug = !!global.YFRig.debugColors;
     var DC = { body: 0x4da3ff, base: 0x4da3ff, head: 0xff5c8a, earL: 0xffd6f0, earR: 0xffd6f0, t1: 0x00e5ff, t2: 0x00c4dd, t3: 0x00a3c0,
-               FnU: 0xb266ff, FnL: 0x9a4ee6, FfU: 0xc58cff, FfL: 0xa86bf0, BnU: 0xff8a3d, BnL: 0xe8732a, BfU: 0xffa766, BfL: 0xf0904a,
+               FnU: 0xb266ff, FnL: 0x9a4ee6, FfU: 0x5b3fa8, FfL: 0x4a3290, BnU: 0xff8a3d, BnL: 0xe8732a, BfU: 0xa8541e, BfL: 0x8c4416,
                mid: 0x7cf0c8, mid2: 0x5fd9b0, top: 0xff9ed2 };
     var sk = global.YFParted.skin(geo, mats, triMat, defs, hard, coord, { debugColors: debug ? DC : null, blend: 0.035 });
     var G = sk.bones;
@@ -257,7 +285,7 @@
       if (tpl === 'kaki4') {
         var kneeOf = function (a) { return dir * Math.abs(a) * 0.7; };
         [['F', pose.legF || 0], ['B', pose.legB || 0]].forEach(function (L) {
-          var near = L[1], farA = pose.gait ? -L[1] : L[1];
+          var near = L[1], farA = pose.gait && !fused[L[0]] ? -L[1] : L[1];
           inPlane(G[L[0] + 'nU'], near); inPlane(G[L[0] + 'nL'], kneeOf(near) + (pose.knee || 0) * dir);
           inPlane(G[L[0] + 'fU'], farA); inPlane(G[L[0] + 'fL'], kneeOf(farA) + (pose.knee || 0) * dir);
         });
@@ -303,6 +331,7 @@
       update: update,
       dur: function (name) { return DUR[name] || 0; },
       autoJoints: auto,
+      legsFused: fused,
       moves: LIST[tpl]
     };
   }
