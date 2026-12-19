@@ -13,10 +13,12 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  *   (so the back of the head becomes hair colour instead of a copy of the face).
  * - Which side of the mesh is the front is detected by comparing the mesh silhouette with the
  *   picture silhouette and with its mirror image (unless the caller forces a side).
- * Honest limits: back and sides are estimates; parts hidden behind others get the colour in front of them.
+ * - Surfaces hidden behind nearer ones (seen from the picture side, depth test) take the back colours,
+ *   so e.g. a tail behind the head does not get the face.
+ * Honest limits: back and sides are estimates.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -204,6 +206,44 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const matchBack = iou(meshMask, picMask, gw, gh, true);
   const fromBack = opts.fromBack === undefined || opts.fromBack === 'auto' ? matchBack > matchFront + 0.01 : opts.fromBack;
 
+  // Depth seen from the picture side. A surface hidden behind another one
+  // (e.g. a tail behind the head) must not get the front picture's colours — it would show the face.
+  const sgn = fromBack ? -1 : 1;
+  const DW = 320, DH = Math.max(16, Math.min(640, Math.round((DW * size.y) / (size.x || 1))));
+  const zFront = new Float32Array(DW * DH).fill(-Infinity);
+  const toD = (p: THREE.Vector3) => [((p.x - box.min.x) / (size.x || 1)) * DW, (1 - (p.y - box.min.y) / (size.y || 1)) * DH];
+  for (const mesh of meshes) {
+    const geo = mesh.geometry as THREE.BufferGeometry, pos = geo.getAttribute('position'), idx = geo.index;
+    const tri = idx ? idx.count / 3 : pos.count / 3;
+    for (let t = 0; t < tri; t++) {
+      a.fromBufferAttribute(pos, idx ? idx.getX(t * 3) : t * 3).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 1) : t * 3 + 1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 2) : t * 3 + 2).applyMatrix4(mesh.matrixWorld);
+      const [ax, ay] = toD(a), [bx, by] = toD(b), [cx, cy] = toD(c);
+      const az = sgn * a.z, bz = sgn * b.z, cz = sgn * c.z;
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(den) < 1e-9) continue;
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(DW - 1, Math.ceil(Math.max(ax, bx, cx)));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(DH - 1, Math.ceil(Math.max(ay, by, cy)));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5, py = y + 0.5;
+        const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den;
+        const l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den;
+        const l3 = 1 - l1 - l2;
+        if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) continue;
+        const z = l1 * az + l2 * bz + l3 * cz, k = y * DW + x;
+        if (z > zFront[k]) zFront[k] = z;
+      }
+    }
+  }
+  const depthEps = Math.max(size.x, size.y, size.z) * 0.02;
+  const cellOf = (p: THREE.Vector3) => {
+    const [x, y] = toD(p);
+    return Math.min(DH - 1, Math.max(0, Math.floor(y))) * DW + Math.min(DW - 1, Math.max(0, Math.floor(x)));
+  };
+  const g = new THREE.Vector3();
+  let hidden = 0;
+
   // Atlas: left half = front picture (edges padded); right half = back picture if given,
   // otherwise nearest-edge colours of the front picture.
   const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
@@ -246,7 +286,11 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       world(i, a); world(i + 1, b); world(i + 2, c);
       n.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).normalize();
       const facing = fromBack ? -n.z : n.z;
-      const half = facing >= -0.15 ? 0 : 0.5;
+      // Front picture only where this surface is really seen from the front (not covered by something nearer).
+      g.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+      const seenFront = sgn * g.z >= zFront[cellOf(g)] - depthEps;
+      const half = facing >= -0.15 && seenFront ? 0 : 0.5;
+      if (facing >= -0.15 && !seenFront) hidden++;
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
@@ -272,5 +316,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden };
 }
