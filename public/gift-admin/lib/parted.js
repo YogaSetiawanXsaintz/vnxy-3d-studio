@@ -41,7 +41,10 @@
       // Lengan = "kapsul" sepanjang garis bahu -> ujung tangan (tebal = cap x tinggi model).
       // Badan yang lebih lebar dari bahu (mis. boneka salju) tidak ikut terseret lengan.
       var cap = Math.max(0.015, Math.min(0.25, +a.cap));
-      var segs = [[-1, A.l1, A.top, A.l2, A.bot], [1, A.r1, A.top, A.r2, A.bot]];
+      // titik bahu & ujung tangan per lengan (dari panel); cadangan: batas lama
+      function pt(v, x, y) { return v && v.length === 2 && isFinite(v[0]) && isFinite(v[1]) ? [+v[0], +v[1]] : [x, y]; }
+      var sl = pt(a.sl, A.l1, A.top), hl = pt(a.hl, A.l2, A.bot), sr = pt(a.sr, A.r1, A.top), hr = pt(a.hr, A.r2, A.bot);
+      var segs = [[-1, sl[0], sl[1], hl[0], hl[1]], [1, sr[0], sr[1], hr[0], hr[1]]];
       R.arm = function (nx, ny) {
         var best = 0, bd = 1e9;
         segs.forEach(function (S) {
@@ -62,7 +65,7 @@
         if ((nx > A.r1 && ny < A.mid) || (nx > A.r2 && ny < A.bot)) return 1;
         return 0;
       },
-      joints: d.joints || { head: [0.5, hb], armL: [A.l1 - 0.03, A.top + 0.05], armR: [A.r1 + 0.03, A.top + 0.05],
+      joints: d.joints || { head: [0.5, hb], armL: a.sl ? [+a.sl[0], +a.sl[1]] : [A.l1 - 0.03, A.top + 0.05], armR: a.sr ? [+a.sr[0], +a.sr[1]] : [A.r1 + 0.03, A.top + 0.05],
                             legL: [0.4, lt], legR: [0.6, lt], torso: [0.5, lt] },
       eyes: d.eyes || [], eyeSize: d.eyeSize || [0.08, 0.07],
       chest: d.chest || null, antenna: d.antenna || null, feet: d.feet || [[0.4, 1.0], [0.6, 1.0]],
