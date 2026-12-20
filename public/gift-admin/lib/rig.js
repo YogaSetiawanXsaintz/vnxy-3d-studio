@@ -243,7 +243,7 @@
     var DC = { body: 0x4da3ff, base: 0x4da3ff, head: 0xff5c8a, earL: 0xffd6f0, earR: 0xffd6f0, t1: 0x00e5ff, t2: 0x00c4dd, t3: 0x00a3c0,
                FnU: 0xb266ff, FnL: 0x9a4ee6, FfU: 0x5b3fa8, FfL: 0x4a3290, BnU: 0xff8a3d, BnL: 0xe8732a, BfU: 0xa8541e, BfL: 0x8c4416,
                mid: 0x7cf0c8, mid2: 0x5fd9b0, top: 0xff9ed2 };
-    var sk = global.YFParted.skin(geo, mats, triMat, defs, hard, coord, { debugColors: debug ? DC : null, blend: 0.035 });
+    var sk = global.YFParted.skin(geo, mats, triMat, defs, hard, coord, { debugColors: debug ? DC : null, blend: isFinite(+cfg.blend) && cfg.blend != null ? Math.max(0.004, Math.min(0.06, +cfg.blend)) : 0.035 });
     var G = sk.bones;
     // susunan: mover (dasar: geser, miring, gepeng) > flipper (tengah: salto, berputar) > model berkulit lentur
     var root = new T.Group(), mover = new T.Group(), flipper = new T.Group(), content = new T.Group();
