@@ -160,7 +160,7 @@ export default function App() {
 
   const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
-  const colorNotice = (mode: boolean | 'auto' | 'keep', res: { fromBack: boolean; matchFront: number; matchBack: number }) => {
+  const colorNotice = (mode: boolean | 'auto' | 'keep', res: { fromBack: boolean; matchFront: number; matchBack: number; fitBefore?: number; fitAfter?: number }) => {
     const side = res.fromBack ? 'sisi -Z model' : 'sisi +Z model';
     const how = mode === 'auto'
       ? `Arah depan dideteksi otomatis dari siluet (cocok ${Math.round(Math.max(res.matchFront, res.matchBack) * 100)}%): gambar ditempel di ${side}.`
@@ -171,7 +171,10 @@ export default function App() {
         ? `Belakang memakai gambar belakang yang kamu unggah. Gambar itu menghadap ke arah yang sama dengan gambar depan (bukan tampak belakang sungguhan), jadi tidak dicerminkan agar warnanya jatuh di tempat yang benar (cocok ${Math.round((r.backMatch ?? 0) * 100)}%).`
         : 'Belakang memakai gambar belakang yang kamu unggah.'
       : 'Belakang diberi warna tepi terdekat (mis. rambut) — unggah "Gambar belakang…" untuk hasil lebih tepat.';
-    return `${how} ${backText} Jika wajah tampak di belakang, tekan "Balik arah warna".`;
+    const fitText = res.fitAfter !== undefined && res.fitBefore !== undefined
+      ? ` Posisi gambar diselaraskan ke bentuk model (kecocokan siluet ${Math.round(res.fitBefore * 100)}% → ${Math.round(res.fitAfter * 100)}%).`
+      : '';
+    return `${how}${fitText} ${backText} Jika wajah tampak di belakang, tekan "Balik arah warna".`;
   };
 
   const colorize = async (fromBack: boolean | 'auto', keepSide = false) => {
@@ -411,7 +414,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.9.2</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.9.3</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
     {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}
