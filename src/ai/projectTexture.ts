@@ -18,7 +18,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  * Honest limits: back and sides are estimates.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -444,6 +444,57 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
     fLum[y * FW + x] = 0.299 * pd[k] + 0.587 * pd[k + 1] + 0.114 * pd[k + 2];
   }
   const shifts = partShifts(fDepth, fLum, fAlpha, FW, FH);
+
+  // Visors (cap brims, hat rims, thick fringes): the AI often makes them stick out further and lower
+  // than in the picture, so the forehead/eyebrows/eyes of the picture land on the brim and look like
+  // glasses. Find a wide ledge in the upper half (depth drops sharply going down) and colour the brim
+  // front + underside with the picture just above it (the cap itself).
+  const visor = new Int32Array(DW * 3).fill(-1); // per column: zoneStart, zoneEnd, sourceRow
+  const visorFace = new Float32Array(DW);
+  let visorColumns = 0;
+  {
+    const T = size.y * 0.025, m = Math.round(DH * 0.06), firstLedge = new Int32Array(DW).fill(-1), ledgeEnd = new Int32Array(DW);
+    for (let x = 0; x < DW; x++) {
+      for (let y = 0; y + 2 < DH * 0.5; y++) {
+        const z0 = zFront[y * DW + x], z2 = zFront[(y + 2) * DW + x];
+        if (z0 === -Infinity || z2 === -Infinity || z0 - z2 <= T) continue;
+        let e = y;
+        while (e + 3 < DH && zFront[(e + 1) * DW + x] - zFront[(e + 3) * DW + x] > T * 0.3) e++;
+        firstLedge[x] = y; ledgeEnd[x] = e + 2;
+        break;
+      }
+    }
+    const ys = Array.from(firstLedge).filter((y) => y >= 0).sort((p, q) => p - q);
+    if (ys.length) {
+      const med = ys[ys.length >> 1], tol = DH * 0.03;
+      const cols: number[] = [];
+      for (let x = 0; x < DW; x++) if (firstLedge[x] >= 0 && Math.abs(firstLedge[x] - med) <= tol) cols.push(x);
+      let width = 0;
+      for (let x = 0; x < DW; x++) if (zFront[med * DW + x] > -Infinity) width++;
+      const src = med - m - 1;
+      // A brim is the front-most thing around the face; a mouth or jaw ledge sits behind the nose, so it is left alone.
+      const lz = cols.map((x) => zFront[firstLedge[x] * DW + x]).sort((p, q) => p - q)[cols.length >> 1] ?? -Infinity;
+      let regionMax = -Infinity;
+      for (let y = Math.max(0, Math.round(med - DH * 0.1)); y < Math.min(DH, Math.round(med + DH * 0.15)); y++)
+        for (let x = 0; x < DW; x++) regionMax = Math.max(regionMax, zFront[y * DW + x]);
+      if (src > 0 && width > 0 && cols.length >= width * 0.5 && lz >= regionMax - size.y * 0.02) {
+        for (const x of cols) {
+          visor[x * 3] = firstLedge[x] - m; visor[x * 3 + 1] = ledgeEnd[x]; visor[x * 3 + 2] = Math.max(0, firstLedge[x] - m - 1);
+          visorFace[x] = zFront[Math.min(DH - 1, ledgeEnd[x]) * DW + x];
+        }
+        visorColumns = cols.length;
+      }
+    }
+  }
+  /** mesh-frame v of a front vertex, moved onto the cap when it lies on a protruding brim */
+  const visorV = (p: THREE.Vector3, v: number) => {
+    if (!visorColumns) return v;
+    const [x, y] = toD(p), xi = Math.min(DW - 1, Math.max(0, Math.floor(x))), yi = Math.floor(y);
+    const z0 = visor[xi * 3];
+    if (z0 < 0 || yi < z0 || yi > visor[xi * 3 + 1]) return v;
+    if (sgn * p.z < visorFace[xi] + size.y * 0.0125) return v; // the face behind the brim keeps its colours
+    return 1 - (visor[xi * 3 + 2] + 0.5) / DH;
+  };
   /** front-side (u, v) of the mesh → (u, v) in the picture */
   const toPicture = (fu: number, v: number): [number, number] => {
     if (shifts) {
@@ -508,7 +559,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
         if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         let v = (p.y - box.min.y) / (size.y || 1);
-        if (half === 0) [u, v] = toPicture(u, v); // front picture: silhouette-fitted + per-part detail alignment
+        if (half === 0) [u, v] = toPicture(u, visorV(p, v)); // front picture: silhouette-fitted + per-part detail alignment
         uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
@@ -527,5 +578,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0 };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0 };
 }
