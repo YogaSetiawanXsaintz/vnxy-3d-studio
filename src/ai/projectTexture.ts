@@ -18,7 +18,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  * Honest limits: back and sides are estimates.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -190,6 +190,135 @@ function fitPicture(mesh: Uint8Array, pic: Uint8Array, gw: number, gh: number): 
   return best;
 }
 
+/** Separable blur (3 box passes ≈ Gaussian) of a W×H float grid. */
+function blur(src: Float32Array, W: number, H: number, sigma: number): Float32Array {
+  const r = Math.max(1, Math.round(sigma * 0.85));
+  let a = Float32Array.from(src), b = new Float32Array(W * H);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < H; y++) { // horizontal
+      let acc = 0; const row = y * W;
+      for (let x = -r; x <= r; x++) acc += a[row + Math.min(W - 1, Math.max(0, x))];
+      for (let x = 0; x < W; x++) {
+        b[row + x] = acc / (2 * r + 1);
+        acc += a[row + Math.min(W - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < W; x++) { // vertical
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += b[Math.min(H - 1, Math.max(0, y)) * W + x];
+      for (let y = 0; y < H; y++) {
+        a[y * W + x] = acc / (2 * r + 1);
+        acc += b[Math.min(H - 1, y + r + 1) * W + x] - b[Math.max(0, y - r) * W + x];
+      }
+    }
+  }
+  return a;
+}
+
+/**
+ * Body parts of an AI mesh rarely sit exactly where they are in the picture (e.g. the lower body
+ * a little higher), so buttons, eyes etc. land beside the bumps the AI modelled for them.
+ * The mesh is split into parts at its narrow points (neck, waist…), and each part gets its own
+ * small shift so the picture's details line up with the mesh relief (bumps/dents) while the
+ * silhouette stays matched. Whole parts move rigidly, so faces are never distorted.
+ * depth: front depth in the picture frame (-Infinity = empty); pic: picture luminance/alpha in
+ * the same frame (already globally fitted). Returns per-row shift in cells (x, y) or null.
+ */
+function partShifts(depth: Float32Array, lum: Float32Array, alpha: Uint8Array, W: number, H: number) {
+  const valid = new Uint8Array(W * H);
+  const d = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) if (depth[i] > -Infinity) { valid[i] = 1; d[i] = depth[i]; }
+  const vf = Float32Array.from(valid);
+  const relief = (val: Float32Array, m: Float32Array) => {
+    const bv = blur(Float32Array.from(val, (x, i) => x * m[i]), W, H, 6), bm = blur(m, W, H, 6);
+    const r = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) if (m[i]) r[i] = Math.abs(val[i] - bv[i] / Math.max(bm[i], 1e-6));
+    return blur(r, W, H, 2.5);
+  };
+  const R = relief(d, vf);
+  const pf = Float32Array.from(alpha);
+  const P = relief(lum, pf);
+  // inner mesh area (away from the rim, where depth jumps)
+  const inner = new Uint8Array(W * H);
+  for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
+    let ok = 1;
+    for (let k = -3; k <= 3 && ok; k++) if (!valid[(y + k) * W + x] || !valid[y * W + x + k]) ok = 0;
+    inner[y * W + x] = ok;
+  }
+  // parts: cut at narrow rows of the central body run (arms ignored)
+  const width = new Float32Array(H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W, c = W >> 1; let k = -1;
+    for (let dd = 0; dd < W / 2 && k < 0; dd++) { if (valid[row + c - dd]) k = c - dd; else if (c + dd < W && valid[row + c + dd]) k = c + dd; }
+    if (k < 0) continue;
+    let l = k, r = k; while (l > 0 && valid[row + l - 1]) l--; while (r < W - 1 && valid[row + r + 1]) r++;
+    width[y] = r - l + 1;
+  }
+  const ws = new Float32Array(H);
+  for (let y = 0; y < H; y++) { let s = 0, n = 0; for (let k = -4; k <= 4; k++) if (y + k >= 0 && y + k < H) { s += width[y + k]; n++; } ws[y] = s / n; }
+  const cuts: number[] = [], look = Math.round(H * 0.06);
+  for (let y = Math.round(H * 0.1); y < Math.round(H * 0.95); y++) {
+    let above = 0, below = 0, localMin = true;
+    for (let k = 1; k <= look; k++) { if (y - k >= 0) above = Math.max(above, ws[y - k]); if (y + k < H) below = Math.max(below, ws[y + k]); }
+    for (let k = -3; k <= 3; k++) if (y + k >= 0 && y + k < H && ws[y + k] < ws[y]) localMin = false;
+    if (localMin && ws[y] < 0.85 * above && ws[y] < 0.85 * below && (!cuts.length || y - cuts[cuts.length - 1] > H * 0.1)) cuts.push(y);
+  }
+  const bounds = [0, ...cuts, H];
+  const lim = Math.max(2, Math.round(H * 0.08)), limX = Math.max(1, lim >> 1);
+  const fx = new Float32Array(H), fy = new Float32Array(H);
+  let moved = 0;
+  for (let p = 0; p + 1 < bounds.length; p++) {
+    const y0 = bounds[p], y1 = bounds[p + 1];
+    const cells: number[] = [];
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (inner[y * W + x]) cells.push(y * W + x);
+    if (cells.length < 50) continue;
+    let ma = 0; for (const i of cells) ma += R[i]; ma /= cells.length;
+    let na = 0; for (const i of cells) na += (R[i] - ma) ** 2; na = Math.sqrt(na) + 1e-9;
+    const score = (dx: number, dy: number) => {
+      let mb = 0, n = 0;
+      const sample = (i: number) => {
+        const x = (i % W) + dx, y = Math.floor(i / W) + dy;
+        return x >= 0 && y >= 0 && x < W && y < H ? P[y * W + x] : 0;
+      };
+      for (const i of cells) { mb += sample(i); n++; }
+      mb /= n;
+      let ab = 0, bb = 0;
+      for (const i of cells) { const v = sample(i) - mb; ab += (R[i] - ma) * v; bb += v * v; }
+      const ncc = ab / (na * (Math.sqrt(bb) + 1e-9));
+      let inter = 0, uni = 0;
+      for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) {
+        const m = valid[y * W + x], sx = x + dx, sy = y + dy;
+        const q = sx >= 0 && sy >= 0 && sx < W && sy < H ? alpha[sy * W + sx] : 0;
+        if (m && q) inter++; if (m || q) uni++;
+      }
+      return { s: ncc + 0.5 * (uni ? inter / uni : 0) - (0.002 * (dx * dx + dy * dy)) / (lim * lim), ncc };
+    };
+    const base = score(0, 0);
+    let best = { ...base, dx: 0, dy: 0 };
+    for (let dy = -lim; dy <= lim; dy++) for (let dx = -limX; dx <= limX; dx++) {
+      if (!dx && !dy) continue;
+      const r = score(dx, dy);
+      if (r.s > best.s) best = { ...r, dx, dy };
+    }
+    // only move when the details really line up better
+    // Only refine parts whose details already roughly correspond (e.g. buttons near their bumps);
+    // big shapes like an open mouth give unreliable scores, so such parts stay as fitted.
+    if (base.ncc < 0.15 || best.ncc < base.ncc + 0.05 || best.s < base.s + 0.01) continue;
+    moved++;
+    for (let y = y0; y < y1; y++) { fx[y] = best.dx; fy[y] = best.dy; }
+  }
+  if (!moved) return null;
+  // soften the joins between parts
+  const half = Math.max(1, Math.round(H * 0.03));
+  const sx = new Float32Array(H), sy = new Float32Array(H);
+  for (let y = 0; y < H; y++) {
+    let a = 0, b = 0;
+    for (let k = -half; k <= half; k++) { const t = Math.min(H - 1, Math.max(0, y + k)); a += fx[t]; b += fy[t]; }
+    sx[y] = a / (2 * half + 1); sy[y] = b / (2 * half + 1);
+  }
+  return { fx: sx, fy: sy, parts: bounds.length - 1, moved };
+}
+
 export async function projectImageOntoModel(glb: Blob, image: Blob, opts: ProjectOptions = {}): Promise<ProjectResult> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -289,6 +418,42 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const g = new THREE.Vector3();
   let hidden = 0;
 
+  // Per-part fine alignment of picture details (buttons, eyes…) to the mesh relief, at half resolution.
+  const FW = DW >> 1, FH = Math.max(8, DH >> 1);
+  const fDepth = new Float32Array(FW * FH).fill(-Infinity);
+  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+    let m = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      const yy = Math.min(DH - 1, y * 2 + (k >> 1)), xx = x * 2 + (k & 1);
+      const z = zFront[yy * DW + (fromBack ? DW - 1 - xx : xx)];
+      if (z > m) m = z;
+    }
+    fDepth[y * FW + x] = m;
+  }
+  const pc = canvas(tw, th), pcx = ctx2d(pc);
+  pcx.drawImage(keyed, 0, 0);
+  const pd = pcx.getImageData(0, 0, tw, th).data;
+  const fLum = new Float32Array(FW * FH), fAlpha = new Uint8Array(FW * FH);
+  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+    const u = picU((x + 0.5) / FW), v = picV(1 - (y + 0.5) / FH);
+    const px = Math.floor(u * tw), py = Math.floor((1 - v) * th);
+    if (px < 0 || py < 0 || px >= tw || py >= th) continue;
+    const k = (py * tw + px) * 4;
+    if (pd[k + 3] < 128) continue;
+    fAlpha[y * FW + x] = 1;
+    fLum[y * FW + x] = 0.299 * pd[k] + 0.587 * pd[k + 1] + 0.114 * pd[k + 2];
+  }
+  const shifts = partShifts(fDepth, fLum, fAlpha, FW, FH);
+  /** front-side (u, v) of the mesh → (u, v) in the picture */
+  const toPicture = (fu: number, v: number): [number, number] => {
+    if (shifts) {
+      const row = Math.min(FH - 1, Math.max(0, Math.floor((1 - v) * FH)));
+      fu += shifts.fx[row] / FW;
+      v -= shifts.fy[row] / FH;
+    }
+    return [picU(fu), picV(v)];
+  };
+
   // Atlas: left half = front picture (edges padded); right half = back picture if given,
   // otherwise nearest-edge colours of the front picture.
   const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
@@ -343,7 +508,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
         if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         let v = (p.y - box.min.y) / (size.y || 1);
-        if (half === 0) { u = picU(u); v = picV(v); } // front picture: silhouette-fitted
+        if (half === 0) [u, v] = toPicture(u, v); // front picture: silhouette-fitted + per-part detail alignment
         uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
@@ -362,5 +527,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0 };
 }
