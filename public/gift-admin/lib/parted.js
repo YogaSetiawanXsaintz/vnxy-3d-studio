@@ -50,9 +50,13 @@
         segs.forEach(function (S) {
           var k = R.aspect, ax = S[1] * k, ay = S[2], bx = S[3] * k, by = S[4], px = nx * k, py = ny;
           var vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy || 1e-6, t = ((px - ax) * vx + (py - ay) * vy) / L2;
-          if (t < 0 || t > 1.15) return;
+          // titik ujung tangan biasanya ditaruh di TENGAH tangan/sarung tangan: ujung lengan dibuat lebih panjang & lebar
+          // supaya seluruh tangan ikut lengan (tidak terbelah lalu melar)
+          var L = Math.sqrt(L2), ext = Math.max(0.35, (cap * 2.2) / (L || 1));
+          if (t < 0 || t > 1 + ext) return;
           var tt = Math.min(1, t), dx = px - (ax + vx * tt), dy = py - (ay + vy * tt), d = Math.sqrt(dx * dx + dy * dy);
-          if (d < cap * (t > 0.85 ? 1.4 : 1) && d < bd) { bd = d; best = S[0]; }
+          var rr = cap * (t > 0.75 ? 1 + Math.min(1, (t - 0.75) / 0.25) * 1.2 : 1);
+          if (d < rr && d < bd) { bd = d; best = S[0]; }
         });
         return best;
       };
