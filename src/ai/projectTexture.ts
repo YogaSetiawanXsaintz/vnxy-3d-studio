@@ -18,7 +18,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  * Honest limits: back and sides are estimates.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -153,6 +153,43 @@ function iou(a: Uint8Array, b: Uint8Array, gw: number, gh: number, mirror: boole
   return uni ? inter / uni : 0;
 }
 
+type Fit = { sx: number; sy: number; tx: number; ty: number; iou: number };
+
+/**
+ * The AI mesh never has exactly the proportions of the picture. Find the scale + offset of the picture
+ * (around its centre) whose silhouette overlaps the mesh silhouette best, so eyes, mouth and buttons
+ * land on the matching shapes instead of being stretched to the outer bounding box.
+ * tx, ty are fractions of width/height. Coarse search, then a finer one around the best.
+ */
+function fitPicture(mesh: Uint8Array, pic: Uint8Array, gw: number, gh: number): Fit {
+  const score = (sx: number, sy: number, tx: number, ty: number) => {
+    let inter = 0, uni = 0;
+    for (let y = 0; y < gh; y++) {
+      const py = Math.floor((((y + 0.5) / gh - ty - (1 - sy) / 2) / sy) * gh);
+      for (let x = 0; x < gw; x++) {
+        const px = Math.floor((((x + 0.5) / gw - tx - (1 - sx) / 2) / sx) * gw);
+        const p = px >= 0 && py >= 0 && px < gw && py < gh ? pic[py * gw + px] : 0;
+        const m = mesh[y * gw + x];
+        if (m && p) inter++;
+        if (m || p) uni++;
+      }
+    }
+    return uni ? inter / uni : 0;
+  };
+  let best: Fit = { sx: 1, sy: 1, tx: 0, ty: 0, iou: score(1, 1, 0, 0) };
+  const search = (ds: number, dt: number, n: number) => {
+    const c = { ...best };
+    for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) for (let e = -n; e <= n; e++) for (let f = -n; f <= n; f++) {
+      const cand = { sx: c.sx + a * ds, sy: c.sy + b * ds, tx: c.tx + e * dt, ty: c.ty + f * dt };
+      const v = score(cand.sx, cand.sy, cand.tx, cand.ty);
+      if (v > best.iou + 1e-6) best = { ...cand, iou: v };
+    }
+  };
+  search(0.04, 0.02, 3); // ±12 % scale, ±6 % shift
+  search(0.01, 0.005, 2); // refine
+  return best;
+}
+
 export async function projectImageOntoModel(glb: Blob, image: Blob, opts: ProjectOptions = {}): Promise<ProjectResult> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -205,6 +242,14 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const matchFront = iou(meshMask, picMask, gw, gh, false);
   const matchBack = iou(meshMask, picMask, gw, gh, true);
   const fromBack = opts.fromBack === undefined || opts.fromBack === 'auto' ? matchBack > matchFront + 0.01 : opts.fromBack;
+
+  // Fit the front picture to the mesh silhouette seen from the chosen front side.
+  const frontMesh = new Uint8Array(gw * gh);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) frontMesh[y * gw + x] = meshMask[y * gw + (fromBack ? gw - 1 - x : x)];
+  const fit = fitPicture(frontMesh, picMask, gw, gh);
+  const fitBefore = fromBack ? matchBack : matchFront;
+  const picU = (fu: number) => (fu - fit.tx - (1 - fit.sx) / 2) / fit.sx;
+  const picV = (v: number) => 1 - ((1 - v) - fit.ty - (1 - fit.sy) / 2) / fit.sy;
 
   // Depth seen from the picture side. A surface hidden behind another one
   // (e.g. a tail behind the head) must not get the front picture's colours — it would show the face.
@@ -297,7 +342,8 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // A picture taken from behind shows the character mirrored left↔right.
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
         if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
-        const v = (p.y - box.min.y) / (size.y || 1);
+        let v = (p.y - box.min.y) / (size.y || 1);
+        if (half === 0) { u = picU(u); v = picV(v); } // front picture: silhouette-fitted
         uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
@@ -316,5 +362,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou };
 }
