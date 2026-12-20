@@ -36,9 +36,27 @@
     d = d || {};
     var hb = +d.headBottom || 0.33, lt = +d.legTop || 0.62, a = d.arm || {};
     var A = { top: +a.top || hb + 0.03, mid: +a.mid || lt, bot: +a.bot || lt, l1: +a.l1 || 0.28, l2: +a.l2 || (+a.l1 || 0.28), r1: +a.r1 || 0.72, r2: +a.r2 || (+a.r1 || 0.72) };
+    var R = { headBottom: hb, legTop: lt, aspect: 1 };
+    if (+a.cap > 0) {
+      // Lengan = "kapsul" sepanjang garis bahu -> ujung tangan (tebal = cap x tinggi model).
+      // Badan yang lebih lebar dari bahu (mis. boneka salju) tidak ikut terseret lengan.
+      var cap = Math.max(0.015, Math.min(0.25, +a.cap));
+      var segs = [[-1, A.l1, A.top, A.l2, A.bot], [1, A.r1, A.top, A.r2, A.bot]];
+      R.arm = function (nx, ny) {
+        var best = 0, bd = 1e9;
+        segs.forEach(function (S) {
+          var k = R.aspect, ax = S[1] * k, ay = S[2], bx = S[3] * k, by = S[4], px = nx * k, py = ny;
+          var vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy || 1e-6, t = ((px - ax) * vx + (py - ay) * vy) / L2;
+          if (t < 0 || t > 1.15) return;
+          var tt = Math.min(1, t), dx = px - (ax + vx * tt), dy = py - (ay + vy * tt), d = Math.sqrt(dx * dx + dy * dy);
+          if (d < cap * (t > 0.85 ? 1.4 : 1) && d < bd) { bd = d; best = S[0]; }
+        });
+        return best;
+      };
+    }
     return {
-      headBottom: hb, legTop: lt,
-      arm: function (nx, ny) {
+      headBottom: hb, legTop: lt, capRef: R,
+      arm: R.arm || function (nx, ny) {
         if (ny <= A.top) return 0;
         if ((nx < A.l1 && ny < A.mid) || (nx < A.l2 && ny < A.bot)) return -1;
         if ((nx > A.r1 && ny < A.mid) || (nx > A.r2 && ny < A.bot)) return 1;
@@ -47,7 +65,8 @@
       joints: d.joints || { head: [0.5, hb], armL: [A.l1 - 0.03, A.top + 0.05], armR: [A.r1 + 0.03, A.top + 0.05],
                             legL: [0.4, lt], legR: [0.6, lt], torso: [0.5, lt] },
       eyes: d.eyes || [], eyeSize: d.eyeSize || [0.08, 0.07],
-      chest: d.chest || null, antenna: d.antenna || null, feet: d.feet || [[0.4, 1.0], [0.6, 1.0]]
+      chest: d.chest || null, antenna: d.antenna || null, feet: d.feet || [[0.4, 1.0], [0.6, 1.0]],
+      blend: isFinite(+d.blend) && d.blend !== null && d.blend !== undefined ? Math.max(0.004, Math.min(0.06, +d.blend)) : null
     };
   }
 
@@ -265,6 +284,7 @@
     var mat = mats.length === 1 ? mats[0] : mats;
     geo.computeBoundingBox();
     var mn = geo.boundingBox.min, mx = geo.boundingBox.max, Wd = mx.x - mn.x, Hd = mx.y - mn.y;
+    if (C.capRef) C.capRef.aspect = Wd / Hd;
     function P(nx, ny) { return new T.Vector3(mn.x + nx * Wd, mx.y - ny * Hd, 0); }
 
     // ---- kulit lentur: tulang di tiap sendi (+ siku & lutut otomatis) ----
@@ -303,7 +323,7 @@
       { name: 'legR', parent: 'base', pos: JO.legR }, { name: 'shinR', parent: 'legR', pos: at(C.joints.legR[0], kneeV) }
     ];
     var debug = global.YFParted && global.YFParted.debugColors;
-    var sk = skin(geo, mats, triMat, defs, hard, nxy, { debugColors: debug ? { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, foreL: 0xffc83d, armR: 0x39d98a, foreR: 0x39d98a, legL: 0xb266ff, shinL: 0xb266ff, legR: 0xff8a3d, shinR: 0xff8a3d, base: 0x4da3ff } : null });
+    var sk = skin(geo, mats, triMat, defs, hard, nxy, { blend: C.blend == null ? 0.03 : C.blend, debugColors: debug ? { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, foreL: 0xffc83d, armR: 0x39d98a, foreR: 0x39d98a, legL: 0xb266ff, shinL: 0xb266ff, legR: 0xff8a3d, shinR: 0xff8a3d, base: 0x4da3ff } : null });
     var root = new T.Group(), body = new T.Group(); root.add(body); body.add(sk.mesh);
     var G = sk.bones;
     JO.base = new T.Vector3();

@@ -52,7 +52,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 .seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:3px;margin-top:6px}
 .seg button{flex:1;border:0;background:transparent;color:var(--muted);padding:8px 4px;border-radius:9px;font-size:12.5px;cursor:pointer}
 .seg button.on{background:#1E3A6E;color:var(--text);font-weight:700}
-.sl{display:grid;grid-template-columns:120px 1fr 44px;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
+.sl{display:grid;grid-template-columns:120px 1fr 96px;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
 .sl input{margin:0;padding:0}
 .tpls{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
 .tpls button{border:1px solid var(--line);background:#13204A;color:var(--text);border-radius:12px;padding:8px 4px;font-size:12px;cursor:pointer;line-height:1.3}
@@ -65,6 +65,10 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 .jm.opt{width:18px;height:18px;margin:-9px 0 0 -9px;background:#FFC83D;border-color:#3A3018}
 .jm b{position:absolute;left:24px;top:0;white-space:nowrap;font-size:11px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-weight:600;pointer-events:none}
 .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:11.5px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin:-2px 104px 4px 128px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chips button{border:1px solid #3E5A9E;background:#13204A;color:var(--text);border-radius:14px;padding:6px 10px;font-size:12px;cursor:pointer}
+.chips button.on{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
 .hide{display:none!important}
 .lock{text-align:center;padding:26px 12px}
 .lock .big{font-size:44px}
@@ -72,12 +76,13 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.1 · 19 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.2 · 20 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
 
   <div id="news" class="card hide">
     <div style="display:flex;justify-content:space-between;align-items:center"><b>🆕 Yang baru di panel</b><span id="newsX" style="cursor:pointer;color:var(--muted);font-size:18px">✕</span></div>
     <div class="small" style="line-height:1.6;margin-top:6px">
-      <b style="color:var(--acc)">v3.1 · 19 Des</b> — Kaki hewan berkaki 4 tidak terbelah/berbayang lagi: kaki sisi dekat & jauh dipisah di celahnya (warna jauh lebih gelap di editor). Kaki yang menyatu digerakkan bersama.<br>
+      <b style="color:var(--acc)">v3.2 · 20 Des</b> — Bagian <b>Sambungan</b> di langkah 2: slider Kelenturan (tajam ↔ lentur) & Tebal lengan (tipis ↔ tebal) dengan tombol rekomendasi. Lengan figur kini mengikuti garis bahu → ujung tangan, jadi badan yang lebar tidak ikut terseret.<br>
+      <b>v3.1 · 19 Des</b> — Kaki hewan berkaki 4 tidak terbelah/berbayang lagi: kaki sisi dekat & jauh dipisah di celahnya (warna jauh lebih gelap di editor). Kaki yang menyatu digerakkan bersama.<br>
       <b>v3 · 19 Des</b> — Sambungan lentur: gerakan tidak patah lagi (tidak seperti Transformer). Di editor titik sendi ada titik <b style="color:#FFC83D">kuning</b> otomatis: lutut depan, lutut belakang, ujung ekor.<br>
       <b>v2 · 19 Des</b> — Langkah 2 jadi <b>Bentuk tubuh</b> (6 templat) dengan titik sendi yang digeser di atas model 3D. Tab baru <b>✨ Efek</b> untuk merakit resep efek.<br>
       <b>v1.2 · 19 Des</b> — Cara bergerak "Tanpa lengan/kaki" (bola, slime, hantu).<br>
@@ -129,6 +134,17 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
             <div class="sl">Lebar badan<input type="range" min="0.08" max="0.45" step="0.005" id="bodyW"><span></span></div>
             <div class="sl">Kedalaman ekor<input type="range" min="0" max="0.7" step="0.01" id="tailDepth"><span></span></div>
             <div class="hint">Lebar badan: di luar batas ini dianggap ekor/sayap. Kedalaman: bagian di belakang badan dianggap ekor.</div>
+          </div>
+          <div id="flexBox" style="margin-top:10px">
+            <b style="font-size:13px">Sambungan</b>
+            <div class="chips" id="flexRec"></div>
+            <div class="sl">Kelenturan<input type="range" min="0.004" max="0.05" step="0.001" id="blend"><span></span></div>
+            <div class="ticks"><span>◀ Tajam</span><span>Sedang</span><span>Lentur ▶</span></div>
+            <div id="capRow">
+              <div class="sl">Tebal lengan<input type="range" min="0.02" max="0.15" step="0.005" id="cap"><span></span></div>
+              <div class="ticks"><span>◀ Tipis</span><span>Sedang</span><span>Tebal ▶</span></div>
+            </div>
+            <div class="hint" id="flexHint"></div>
           </div>
         </div>
 
@@ -362,7 +378,7 @@ $('kgo').onclick = function () {
 var DEF_PRESET = { headBottom: 0.33, legTop: 0.62, arm: { top: 0.36, mid: 0.62, bot: 0.62, l1: 0.28, r1: 0.72, l2: 0.28, r2: 0.72 } };
 var F = {}, yf = null, modelObjUrl = null, texObjUrl = null;
 function resetForm() {
-  F = { editId: null, folder: null, key: rnd(4), tpl: 'figur', joints: {}, views: {}, bodyW: 0.28, tailDepth: 0.3, yaw: 0,
+  F = { editId: null, folder: null, key: rnd(4), tpl: 'figur', joints: {}, views: {}, bodyW: 0.28, tailDepth: 0.3, yaw: 0, blend: null, cap: 0.06,
         fx: [], modelBlob: null, modelUrl: null, oldChar: null, texBlob: null, texUrl: null };
   ['cname', 'csound', 'gtitle', 'gletter', 'gcode', 'gmax', 'gexp', 'glb', 'tex'].forEach(function (k) { $(k).value = ''; });
   $('gactive').checked = true; $('ftitle').textContent = 'Gift baru'; $('codeKeep').classList.add('hide');
@@ -376,8 +392,8 @@ function editGift(g) {
   // kenali templat dari data karakter
   if (c.engine === 'rig' && c.rig && TPLS[c.rig.template]) {
     F.tpl = c.rig.template; F.joints[F.tpl] = copyJ(c.rig.joints || TPLS[F.tpl].joints); F.views[F.tpl] = c.rig.view || TPLS[F.tpl].view;
-    if (c.rig.bodyW != null) F.bodyW = +c.rig.bodyW; if (c.rig.tailDepth != null) F.tailDepth = +c.rig.tailDepth;
-  } else if (c.engine === 'parted') { F.tpl = 'figur'; F.joints.figur = presetToJoints(c.preset || DEF_PRESET); }
+    if (c.rig.bodyW != null) F.bodyW = +c.rig.bodyW; if (c.rig.tailDepth != null) F.tailDepth = +c.rig.tailDepth; if (c.rig.blend != null) F.blend = +c.rig.blend;
+  } else if (c.engine === 'parted') { F.tpl = 'figur'; F.joints.figur = presetToJoints(c.preset || DEF_PRESET); var cp = c.preset || {}; if (cp.blend != null) F.blend = +cp.blend; if (cp.arm && cp.arm.cap) F.cap = +cp.arm.cap; }
   else F.tpl = 'blob';
   F.fx = (c.fx || []).filter(function (k) { return k !== 'Idle'; }); F.oldChar = c;
   F.modelUrl = pub(g.folder, c.model); F.texUrl = c.tex ? pub(g.folder, c.tex) : null;
@@ -482,6 +498,7 @@ function copyJ(j) { var o = {}; Object.keys(j).forEach(function (k) { o[k] = [j[
   });
 })();
 function setTpl(t, keepFx) {
+  if (F.tpl !== t && !keepFx) F.blend = null;
   F.tpl = t; var T = TPLS[t];
   $('tpls').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); });
   $('engHint').textContent = T.hint;
@@ -502,25 +519,60 @@ function setTpl(t, keepFx) {
     l.appendChild(c); l.appendChild(document.createTextNode(LBL[k] || k)); $('fxPick').appendChild(l);
   });
   $('bodyW').value = F.bodyW; $('bodyW').nextElementSibling.textContent = (+F.bodyW).toFixed(2);
+  if (F.blend == null) F.blend = t === 'figur' ? 0.02 : 0.035;
+  renderFlex();
   $('tailDepth').value = F.tailDepth; $('tailDepth').nextElementSibling.textContent = (+F.tailDepth).toFixed(2);
 }
 $('viewSeg').querySelectorAll('button').forEach(function (b) { b.onclick = function () { F.views[F.tpl] = b.dataset.v; setTpl(F.tpl, true); loadEditor(); rebuild(); }; });
 ['bodyW', 'tailDepth'].forEach(function (id) {
   $(id).oninput = function () { F[id] = +this.value; this.nextElementSibling.textContent = (+this.value).toFixed(2); scheduleEditor(); rebuild(); };
 });
+// ---------- Sambungan: kelenturan & tebal lengan + rekomendasi ----------
+var FLEX_REC = {
+  figur: [
+    { k: 'kawat', label: '🪡 Lengan kawat/ranting/robot', blend: 0.008, cap: 0.035, hint: 'Tajam + tipis: lengan bergerak sendiri tanpa menarik badan.' },
+    { k: 'boneka', label: '🧸 Chibi/boneka', blend: 0.02, cap: 0.06, hint: 'Sedang: cocok untuk karakter berlengan normal.' },
+    { k: 'gemuk', label: '🐻 Gemuk/berbulu/baju longgar', blend: 0.035, cap: 0.09, hint: 'Lentur + tebal: kulit dan baju melengkung halus.' }],
+  rig: [
+    { k: 'tajam', label: '🦴 Kaki/ekor kurus', blend: 0.012, hint: 'Tajam: kaki atau ekor ramping tidak menarik badan.' },
+    { k: 'sedang', label: '🐾 Biasa', blend: 0.025, hint: 'Sedang: kebanyakan hewan.' },
+    { k: 'lentur', label: '🦊 Berbulu tebal', blend: 0.035, hint: 'Lentur: bulu tebal dan ekor mengembang melengkung halus.' }]
+};
+function flexWord(b) { return b < 0.013 ? 'tajam' : b < 0.028 ? 'sedang' : 'lentur'; }
+function capWord(c) { return c < 0.045 ? 'tipis' : c < 0.08 ? 'sedang' : 'tebal'; }
+function renderFlex() {
+  var fig = F.tpl === 'figur', recs = fig ? FLEX_REC.figur : FLEX_REC.rig;
+  $('flexBox').classList.toggle('hide', F.tpl === 'blob');
+  $('capRow').classList.toggle('hide', !fig);
+  $('blend').value = F.blend; $('blend').nextElementSibling.textContent = (+F.blend).toFixed(3) + ' · ' + flexWord(F.blend);
+  $('cap').value = F.cap; $('cap').nextElementSibling.textContent = (+F.cap).toFixed(3) + ' · ' + capWord(F.cap);
+  var cur = null; recs.forEach(function (r) { if (Math.abs(r.blend - F.blend) < 0.0005 && (!fig || Math.abs(r.cap - F.cap) < 0.0005)) cur = r; });
+  $('flexRec').innerHTML = '';
+  recs.forEach(function (r) {
+    var b = document.createElement('button'); b.textContent = r.label + (r === cur ? ' ✓' : ''); b.classList.toggle('on', r === cur);
+    b.onclick = function () { F.blend = r.blend; if (fig) F.cap = r.cap; renderFlex(); scheduleEditor(); rebuild(); };
+    $('flexRec').appendChild(b);
+  });
+  $('flexHint').innerHTML = cur ? '⭐ Rekomendasi <b>' + esc(cur.label.replace(/^\S+\s/, '')) + '</b>: ' + esc(cur.hint)
+    : 'Pilih rekomendasi di atas, atau atur sendiri. ' + (fig ? 'Lengan kawat/ranting → <b>tajam & tipis</b>.' : 'Kaki/ekor kurus → <b>tajam</b>.');
+}
+$('blend').oninput = function () { F.blend = +this.value; renderFlex(); scheduleEditor(); rebuild(); };
+$('cap').oninput = function () { F.cap = +this.value; renderFlex(); scheduleEditor(); rebuild(); };
+
 // Manusia/figur: titik sendi -> preset potongan parted.js
 function figPreset() {
   var J = F.joints.figur || copyJ(TPLS.figur.joints);
   var top = Math.min(J.shL[1], J.shR[1]), hip = J.hip[1];
   return { headBottom: J.neck[1], legTop: hip,
-    arm: { top: top, mid: hip, bot: Math.max(hip, J.handL[1], J.handR[1]), l1: J.shL[0], r1: J.shR[0], l2: Math.min(J.shL[0], J.handL[0]), r2: Math.max(J.shR[0], J.handR[0]) } };
+    arm: { top: top, mid: hip, bot: Math.max(hip, J.handL[1], J.handR[1]), l1: J.shL[0], r1: J.shR[0], l2: Math.min(J.shL[0], J.handL[0]), r2: Math.max(J.shR[0], J.handR[0]), cap: F.cap },
+    blend: F.blend };
 }
 function presetToJoints(p) {
   var A = p.arm || {};
   return { neck: [0.5, p.headBottom || 0.33], shL: [A.l1 || 0.28, A.top || 0.36], shR: [A.r1 || 0.72, A.top || 0.36],
            handL: [A.l2 || A.l1 || 0.28, A.bot || p.legTop || 0.62], handR: [A.r2 || A.r1 || 0.72, A.bot || p.legTop || 0.62], hip: [0.5, p.legTop || 0.62] };
 }
-function rigCfg() { return { template: F.tpl, view: F.views[F.tpl], joints: copyJ(F.joints[F.tpl]), bodyW: F.bodyW, tailDepth: F.tailDepth }; }
+function rigCfg() { return { template: F.tpl, view: F.views[F.tpl], joints: copyJ(F.joints[F.tpl]), bodyW: F.bodyW, tailDepth: F.tailDepth, blend: F.blend }; }
 // info karakter untuk mesin 3D (pratinjau, gambar kecil, dan yang disimpan ke server)
 function infoFor(name) {
   var info = { name: name || 'Pratinjau', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'].concat(F.fx), sound: '' };
@@ -807,7 +859,7 @@ $('xDel').onclick = function () {
 };
 
 // ---------- Versi & yang baru ----------
-var PANEL_VER = 'v3.1';
+var PANEL_VER = 'v3.2';
 $('ver').onclick = function () { $('news').classList.toggle('hide'); };
 $('newsX').onclick = function () { $('news').classList.add('hide'); try { localStorage.setItem('yf_panel_seen', PANEL_VER); } catch (e) {} };
 try { if (localStorage.getItem('yf_panel_seen') !== PANEL_VER) $('news').classList.remove('hide'); } catch (e) {}
