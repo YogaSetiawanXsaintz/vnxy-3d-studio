@@ -76,12 +76,13 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.2.1 · 20 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.2.2 · 20 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
 
   <div id="news" class="card hide">
     <div style="display:flex;justify-content:space-between;align-items:center"><b>🆕 Yang baru di panel</b><span id="newsX" style="cursor:pointer;color:var(--muted);font-size:18px">✕</span></div>
     <div class="small" style="line-height:1.6;margin-top:6px">
-      <b style="color:var(--acc)">v3.2.1 · 20 Des</b> — Perbaikan: lengan figur kini benar-benar mengikuti titik bahu → titik ujung tangan masing-masing (sebelumnya ujung lengan bisa tertarik ke pinggul bila pinggul di bawah tangan).<br>
+      <b style="color:var(--acc)">v3.2.2 · 20 Des</b> — Perbaikan: seluruh tangan/sarung tangan ikut lengan walau titik ujung tangan ditaruh di tengah tangan (tidak melar jadi paku lagi).<br>
+      <b>v3.2.1 · 20 Des</b> — Perbaikan: lengan figur kini benar-benar mengikuti titik bahu → titik ujung tangan masing-masing (sebelumnya ujung lengan bisa tertarik ke pinggul bila pinggul di bawah tangan).<br>
       <b>v3.2 · 20 Des</b> — Bagian <b>Sambungan</b> di langkah 2: slider Kelenturan (tajam ↔ lentur) & Tebal lengan (tipis ↔ tebal) dengan tombol rekomendasi. Lengan figur kini mengikuti garis bahu → ujung tangan, jadi badan yang lebar tidak ikut terseret.<br>
       <b>v3.1 · 19 Des</b> — Kaki hewan berkaki 4 tidak terbelah/berbayang lagi: kaki sisi dekat & jauh dipisah di celahnya (warna jauh lebih gelap di editor). Kaki yang menyatu digerakkan bersama.<br>
       <b>v3 · 19 Des</b> — Sambungan lentur: gerakan tidak patah lagi (tidak seperti Transformer). Di editor titik sendi ada titik <b style="color:#FFC83D">kuning</b> otomatis: lutut depan, lutut belakang, ujung ekor.<br>
@@ -235,10 +236,10 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 <script src="lib/three.min.js"></script>
 <script src="lib/OrbitControls.js"></script>
 <script src="lib/GLTFLoader.js"></script>
-<script src="lib/parted.js"></script>
-<script src="lib/rig.js"></script>
-<script src="lib/fxr.js"></script>
-<script src="lib/yf3d.js"></script>
+<script src="lib/parted.js?v=3.2.2"></script>
+<script src="lib/rig.js?v=3.2.2"></script>
+<script src="lib/fxr.js?v=3.2.2"></script>
+<script src="lib/yf3d.js?v=3.2.2"></script>
 <script>
 (function () {
 'use strict';
@@ -861,7 +862,7 @@ $('xDel').onclick = function () {
 };
 
 // ---------- Versi & yang baru ----------
-var PANEL_VER = 'v3.2.1';
+var PANEL_VER = 'v3.2.2';
 $('ver').onclick = function () { $('news').classList.toggle('hide'); };
 $('newsX').onclick = function () { $('news').classList.add('hide'); try { localStorage.setItem('yf_panel_seen', PANEL_VER); } catch (e) {} };
 try { if (localStorage.getItem('yf_panel_seen') !== PANEL_VER) $('news').classList.remove('hide'); } catch (e) {}
