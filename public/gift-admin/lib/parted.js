@@ -290,17 +290,42 @@
    * Sambungan di bahu tetap utuh (di sana kulit memang harus melentur).
    */
   function cutArmSeams(g, list, C, nxy) {
-    var SI = g.attributes.skinIndex.array, ix = g.index.array, R = C.capRef, k = R.aspect, chain = {};
+    var SI = g.attributes.skinIndex.array, SW = g.attributes.skinWeight.array, ix = g.index.array, R = C.capRef, k = R.aspect, chain = {};
     list.forEach(function (b, i) { chain[i] = /L$/.test(b.name) && /^(arm|fore)/.test(b.name) ? -1 : /R$/.test(b.name) && /^(arm|fore)/.test(b.name) ? 1 : 0; });
     var seg = {}; R.segs.forEach(function (S) { seg[S[0]] = S; });
+    var n0 = g.attributes.position.count, dup = new Map(), extra = []; // [asal, tulang badan]
     for (var t = 0; t < ix.length; t += 3) {
-      var a = chain[SI[ix[t] * 4]], b = chain[SI[ix[t + 1] * 4]], c = chain[SI[ix[t + 2] * 4]];
-      if (a === b && b === c) continue;
-      var side = a || b || c, S = seg[side]; if (!S) continue;
+      var cs = [chain[SI[ix[t] * 4]], chain[SI[ix[t + 1] * 4]], chain[SI[ix[t + 2] * 4]]];
+      if (cs[0] === cs[1] && cs[1] === cs[2]) continue;
+      var side = cs[0] || cs[1] || cs[2], S = seg[side]; if (!S) continue;
       var u = 0, v = 0; for (var q = 0; q < 3; q++) { var p = nxy(ix[t + q]); u += p[0] / 3; v += p[1] / 3; }
       var dx = (u - S[1]) * k, dy = v - S[2], L = Math.hypot((S[3] - S[1]) * k, S[4] - S[2]);
-      if (Math.hypot(dx, dy) > L * 0.45) { ix[t + 1] = ix[t]; ix[t + 2] = ix[t]; }
+      if (Math.hypot(dx, dy) <= L * 0.22) continue;
+      // segitiga ini milik badan seluruhnya: titik lengannya diganti salinan yang ikut badan
+      // (permukaan tetap utuh saat diam; saat lengan bergerak, tangan lepas tanpa tali / lubang)
+      var bodyBone = -1; for (var q2 = 0; q2 < 3; q2++) if (!cs[q2]) { bodyBone = SI[ix[t + q2] * 4]; break; }
+      if (bodyBone < 0) continue;
+      for (var q3 = 0; q3 < 3; q3++) {
+        if (!cs[q3]) continue;
+        var vi = ix[t + q3], key = vi * 64 + bodyBone, nv = dup.get(key);
+        if (nv === undefined) { nv = n0 + extra.length; extra.push([vi, bodyBone]); dup.set(key, nv); }
+        ix[t + q3] = nv;
+      }
     }
+    if (!extra.length) return;
+    var n1 = n0 + extra.length;
+    if (n1 > 65535 && !(ix instanceof Uint32Array)) { var big = new Uint32Array(ix); g.setIndex(new T.BufferAttribute(big, 1)); ix = big; }
+    Object.keys(g.attributes).forEach(function (name) {
+      var at = g.attributes[name], is = at.itemSize, arr = new at.array.constructor(n1 * is);
+      arr.set(at.array.subarray(0, n0 * is));
+      extra.forEach(function (e, j) {
+        var dst = (n0 + j) * is;
+        if (name === 'skinIndex') { arr[dst] = e[1]; for (var c = 1; c < is; c++) arr[dst + c] = 0; }
+        else if (name === 'skinWeight') { arr[dst] = 1; for (var c2 = 1; c2 < is; c2++) arr[dst + c2] = 0; }
+        else for (var c3 = 0; c3 < is; c3++) arr[dst + c3] = at.array[e[0] * is + c3];
+      });
+      g.setAttribute(name, new T.BufferAttribute(arr, is, at.normalized));
+    });
     g.index.needsUpdate = true;
   }
 
@@ -338,7 +363,8 @@
     }
     // zona & sisi tiap titik gabungan
     var zone = new Int8Array(nw), wu = new Float32Array(nw), wv = new Float32Array(nw), wz = new Float32Array(nw), Hh = C.capRef.H || 1;
-    for (var i2 = 0; i2 < n; i2++) { var c2 = nxy(i2); wu[wid[i2]] = c2[0]; wv[wid[i2]] = c2[1]; wz[wid[i2]] = -pa[i2 * 3 + 2] / Hh; }
+    var na = geo.attributes.normal ? geo.attributes.normal.array : null, wnx = new Float32Array(nw), wny = new Float32Array(nw);
+    for (var i2 = 0; i2 < n; i2++) { var c2 = nxy(i2); wu[wid[i2]] = c2[0]; wv[wid[i2]] = c2[1]; wz[wid[i2]] = -pa[i2 * 3 + 2] / Hh; if (na) { wnx[wid[i2]] = na[i2 * 3]; wny[wid[i2]] = -na[i2 * 3 + 1]; } }
     var compN = new Map(), compIn = new Map();
     for (var w = 0; w < nw; w++) {
       zone[w] = wv[w] >= C.headBottom ? C.arm(wu[w], wv[w]) : 0;
@@ -348,20 +374,47 @@
     var ok = new Int8Array(nw), queue = new Int32Array(nw), qh = 0, qt = 0, wholeC = new Map();
     R.segs.forEach(function (S) {
       var side = S[0], hx = S[3] * k, hy = S[4], tag = side < 0 ? ':L' : ':R', hasHand = new Set(), near = new Uint8Array(nw);
-      // garis lengan 3D (kedalaman z bahu & tangan = median titik di sekitarnya), dalam satuan tinggi
-      var ax = S[1] * k, ay = S[2], zs = [], zh = [];
+      // garis lengan 3D per potongan sepanjang lengan: kedalaman (z) & tebal diukur dari sisi LUAR lengan
+      // (yang pasti lengan, bukan badan/tas), jadi lengan baju longgar ikut utuh tetapi tas punggung,
+      // kerudung di dada dan sisi badan tidak
+      var ax = S[1] * k, ay = S[2], ddx = hx - ax, ddy = hy - ay, L2d = ddx * ddx + ddy * ddy || 1e-9, Ld = Math.sqrt(L2d);
+      var onx = -ddy / Ld, ony = ddx / Ld; if (onx * (ax - 0.5 * k) < 0) { onx = -onx; ony = -ony; } // arah keluar badan
+      var NB = 10, bz = [], br = [];
+      for (var b0 = 0; b0 < NB; b0++) { bz.push([]); br.push([]); }
+      function tOf(w) { return ((wu[w] * k - ax) * ddx + (wv[w] - ay) * ddy) / L2d; }
       for (var w0 = 0; w0 < nw; w0++) {
-        var ex = wu[w0] * k, ey = wv[w0];
-        if (Math.hypot(ex - ax, ey - ay) < cap) zs.push(wz[w0]);
-        if (Math.hypot(ex - hx, ey - hy) < cap * 0.6) zh.push(wz[w0]);
+        var z0 = zone[w0]; if (!z0 || (z0 < 0 ? -1 : 1) !== side) continue;
+        var t0 = tOf(w0); if (t0 < 0) continue;
+        var tc = Math.min(1, t0), ex = wu[w0] * k - (ax + ddx * tc), ey = wv[w0] - (ay + ddy * tc), out = ex * onx + ey * ony;
+        if (out <= 0 && t0 <= 1) continue; // sisi dalam: bisa badan
+        var bi = Math.min(NB - 1, Math.floor(tc * NB));
+        bz[bi].push(wz[w0]); br[bi].push(w0);
       }
-      function med(a, d) { if (!a.length) return d; a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; }
-      var az = med(zs, 0), hz = med(zh, az), ddx = hx - ax, ddy = hy - ay, ddz = hz - az, LL = ddx * ddx + ddy * ddy + ddz * ddz || 1e-9;
-      // jarak 3D ke garis lengan: tas di punggung, kerudung di dada, sisi badan tidak ikut lengan
+      function pct(a, f, d) { if (a.length < 5) return d; a.sort(function (p, q) { return p - q; }); return a[Math.min(a.length - 1, Math.floor(a.length * f))]; }
+      var AZ = [], AR = [];
+      for (var b1 = 0; b1 < NB; b1++) {
+        var zlo = pct(bz[b1], 0.05, null), zhi = pct(bz[b1], 0.95, null);
+        AZ.push(zlo == null ? null : (zlo + zhi) / 2);
+        if (zlo == null) { AR.push(null); continue; }
+        var ds = br[b1].map(function (w3) {
+          var t3 = Math.max(0, Math.min(1, tOf(w3)));
+          return Math.hypot(wu[w3] * k - (ax + ddx * t3), wv[w3] - (ay + ddy * t3), wz[w3] - AZ[b1]);
+        });
+        AR.push(pct(ds, 0.9, null));
+      }
+      for (var b2 = 0; b2 < NB; b2++) { // isi potongan kosong dari tetangga
+        if (AZ[b2] == null) { for (var o = 1; o < NB; o++) { var c3 = AZ[b2 - o] != null ? b2 - o : AZ[b2 + o] != null ? b2 + o : -1; if (c3 >= 0) { AZ[b2] = AZ[c3]; AR[b2] = AR[c3]; break; } } }
+        if (AZ[b2] == null) { AZ[b2] = 0; AR[b2] = cap; }
+      }
       function far3(w) {
-        var ex = wu[w] * k - ax, ey = wv[w] - ay, ez = wz[w] - az, t = Math.max(0, Math.min(1, (ex * ddx + ey * ddy + ez * ddz) / LL));
-        var d = Math.hypot(ex - ddx * t, ey - ddy * t, ez - ddz * t);
-        return d > cap * (t > 0.8 ? 1.5 : 0.95);
+        var t = tOf(w), tc = Math.max(0, Math.min(1, t)), bi = Math.min(NB - 1, Math.floor(tc * NB));
+        var ex = wu[w] * k - (ax + ddx * tc), ey = wv[w] - (ay + ddy * tc), ez = wz[w] - AZ[bi];
+        var r = Math.max(AR[bi], cap * 0.6), d = Math.hypot(ex, ey, ez);
+        if (d > r * (t > 0.8 ? 1.6 : 1.25)) return true; // jauh di depan/belakang: tas, kerudung
+        // sisi dalam (ke arah badan) yang permukaannya menghadap KELUAR = sisi badan di bawah ketiak, bukan lengan
+        var side2 = ex * onx + ey * ony;
+        if (na && t > 0.12 && t < 0.95 && side2 < -r * 0.35 && (wnx[w] * onx + wny[w] * ony) > 0.35) return true;
+        return false;
       }
       for (var w1 = 0; w1 < nw; w1++) {
         var z1 = zone[w1]; if (!z1 || (z1 < 0 ? -1 : 1) !== side) continue;
@@ -393,6 +446,22 @@
         }
       }
       qh = qt = 0;
+      // rapikan pulau kecil: titik yang hampir semua tetangganya lengan ikut lengan, dan sebaliknya
+      // (mencegah "benang" tipis yang melar dari lengan ke badan)
+      for (var pass = 0; pass < 3; pass++) {
+        var flip = [];
+        for (var w4 = 0; w4 < nw; w4++) {
+          var z4 = zone[w4]; if (!z4 || (z4 < 0 ? -1 : 1) !== side) continue;
+          var tot = 0, yes = 0;
+          for (var e4 = st[w4]; e4 < st[w4 + 1]; e4++) { tot++; if (ok[adj[e4]] === side) yes++; }
+          if (!tot) continue;
+          var fr = yes / tot;
+          if (ok[w4] !== side && fr >= 0.6) flip.push(w4, side);
+          else if (ok[w4] === side && fr <= 0.25 && !near[w4]) flip.push(w4, 0);
+        }
+        for (var f4 = 0; f4 < flip.length; f4 += 2) ok[flip[f4]] = flip[f4 + 1];
+        if (!flip.length) break;
+      }
     });
     var out = new Int8Array(n);
     for (var i3 = 0; i3 < n; i3++) { var wc = wholeC.get(f(wid[i3])); out[i3] = wc ? wc * 3 : ok[wid[i3]]; }
@@ -418,8 +487,15 @@
     var JO = {};
     Object.keys(C.joints).forEach(function (k) { JO[k] = P(C.joints[k][0], C.joints[k][1]); });
     var armOK = C.capRef && C.capRef.segs ? armMask(geo, nV, nxy, C) : null;
+    var segOf = {}; if (armOK) C.capRef.segs.forEach(function (S) { segOf[S[0]] = S.slice(0, 5).concat([C.capRef.aspect]); });
     function armAt(nx, ny, i) {
       if (armOK && i != null && (armOK[i] === 3 || armOK[i] === -3)) return armOK[i] / 3; // potongan lengan utuh
+      if (armOK && i != null && (armOK[i] === 1 || armOK[i] === -1)) {
+        // titik lengan yang sudah pasti: tetap lengan sampai pangkal bahu (lentur hanya di bahu),
+        // jadi tepi lengan baju tidak setengah-tertarik jadi "benang"
+        var S = segOf[armOK[i]];
+        if (S && ((nx - S[1]) * S[5] * (S[3] - S[1]) * S[5] + (ny - S[2]) * (S[4] - S[2])) >= 0) return armOK[i];
+      }
       var a = C.arm(nx, ny);
       if (!a) return 0;
       var s = a < 0 ? -1 : 1;
@@ -429,6 +505,7 @@
     // ujung lengan (untuk siku) & ujung kaki (untuk lutut)
     var armEnd = { L: C.headBottom, R: C.headBottom };
     for (var i0 = 0; i0 < nV; i0++) { var q = nxy(i0), ar = q[1] >= C.headBottom ? armAt(q[0], q[1], i0) : 0; if (ar < 0 && q[1] > armEnd.L) armEnd.L = q[1]; if (ar > 0 && q[1] > armEnd.R) armEnd.R = q[1]; }
+    var longArm = Math.max(armEnd.L - C.joints.armL[1], armEnd.R - C.joints.armR[1]) > 0.28;
     var elbowV = { L: (C.joints.armL[1] + armEnd.L) / 2, R: (C.joints.armR[1] + armEnd.R) / 2 }, elbowX = { L: 0, R: 0 }, ec = { L: 0, R: 0 };
     for (var i1 = 0; i1 < nV; i1++) {
       var q1 = nxy(i1); if (q1[1] < C.headBottom) continue; var a1 = armAt(q1[0], q1[1], i1);
@@ -567,6 +644,12 @@
       G.shinL.rotation.x = Math.abs(G.legL.rotation.x) * 0.75; G.shinR.rotation.x = Math.abs(G.legR.rotation.x) * 0.75;
       G.foreL.rotation.z = G.armL.rotation.z * 0.18; G.foreR.rotation.z = G.armR.rotation.z * 0.18;
       G.foreL.rotation.x = Math.min(0, G.armL.rotation.x) * 0.25; G.foreR.rotation.x = Math.min(0, G.armR.rotation.x) * 0.25;
+      // lengan panjang (proporsi manusia): gerakan ke depan memakai siku, jadi tangan ke dagu/dada
+      // tidak menembus wajah atau terlalu jauh ke depan
+      if (longArm) ['L', 'R'].forEach(function (s) {
+        var A = G['arm' + s], Fo = G['fore' + s], x = A.rotation.x;
+        if (x < -0.4) { var k2 = Math.min(1, (-x - 0.4) / 0.5); A.rotation.x = x * (1 - 0.45 * k2); Fo.rotation.x = x * (0.25 + 0.6 * k2); }
+      });
       flames.forEach(function (f) {
         var on = a === 'fly' && body.position.y > 0.05; f.visible = on;
         if (on) { var fl = 0.8 + Math.random() * 0.35; f.scale.set(Wd * 0.16 * fl, Wd * 0.3 * fl, 1); }

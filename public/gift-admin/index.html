@@ -76,12 +76,13 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.3 · 21 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.3.1 · 21 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
 
   <div id="news" class="card hide">
     <div style="display:flex;justify-content:space-between;align-items:center"><b>🆕 Yang baru di panel</b><span id="newsX" style="cursor:pointer;color:var(--muted);font-size:18px">✕</span></div>
     <div class="small" style="line-height:1.6;margin-top:6px">
-      <b style="color:var(--acc)">v3.3 · 21 Des</b> — Terhubung dengan <b>Rigging Studio</b> di VNXY 3D Studio: karakter yang sudah di-rig di sana otomatis membawa bentuk tubuh, sambungan &amp; gerakannya saat dipilih dari My Characters. Tombol "Jadikan gift" di Rigging Studio langsung membuka panel ini.<br>
+      <b style="color:var(--acc)">v3.3.1 · 21 Des</b> — Gerakan tangan ke depan (Berpikir, Tertawa, Tepuk tangan, Cium jauh) memakai siku pada karakter berlengan panjang: tangan tidak menembus wajah. Lengan baju longgar ikut utuh, tidak ada sobekan/benang di bawah ketiak.<br>
+      <b>v3.3 · 21 Des</b> — Terhubung dengan <b>Rigging Studio</b> di VNXY 3D Studio: karakter yang sudah di-rig di sana otomatis membawa bentuk tubuh, sambungan &amp; gerakannya saat dipilih dari My Characters. Tombol "Jadikan gift" di Rigging Studio langsung membuka panel ini.<br>
       <b>v3.2.3 · 21 Des</b> — Perbaikan "tali wayang": paha, ujung baju, tas & tali di dekat tangan tidak ikut terseret saat lengan diangkat. Lengan baju/sarung tangan terpisah ikut lengan seluruhnya.<br>
       <b>v3.2.2 · 20 Des</b> — Perbaikan: seluruh tangan/sarung tangan ikut lengan walau titik ujung tangan ditaruh di tengah tangan (tidak melar jadi paku lagi).<br>
       <b>v3.2.1 · 20 Des</b> — Perbaikan: lengan figur kini benar-benar mengikuti titik bahu → titik ujung tangan masing-masing (sebelumnya ujung lengan bisa tertarik ke pinggul bila pinggul di bawah tangan).<br>
@@ -239,10 +240,10 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 <script src="lib/three.min.js"></script>
 <script src="lib/OrbitControls.js"></script>
 <script src="lib/GLTFLoader.js"></script>
-<script src="lib/parted.js?v=3.3"></script>
-<script src="lib/rig.js?v=3.3"></script>
-<script src="lib/fxr.js?v=3.3"></script>
-<script src="lib/yf3d.js?v=3.3"></script>
+<script src="lib/parted.js?v=3.3.1"></script>
+<script src="lib/rig.js?v=3.3.1"></script>
+<script src="lib/fxr.js?v=3.3.1"></script>
+<script src="lib/yf3d.js?v=3.3.1"></script>
 <script>
 (function () {
 'use strict';
@@ -914,7 +915,7 @@ $('xDel').onclick = function () {
 };
 
 // ---------- Versi & yang baru ----------
-var PANEL_VER = 'v3.3';
+var PANEL_VER = 'v3.3.1';
 $('ver').onclick = function () { $('news').classList.toggle('hide'); };
 $('newsX').onclick = function () { $('news').classList.add('hide'); try { localStorage.setItem('yf_panel_seen', PANEL_VER); } catch (e) {} };
 try { if (localStorage.getItem('yf_panel_seen') !== PANEL_VER) $('news').classList.remove('hide'); } catch (e) {}
