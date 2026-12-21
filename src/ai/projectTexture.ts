@@ -17,8 +17,10 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  *   so e.g. a tail behind the head does not get the face.
  * Honest limits: back and sides are estimates.
  */
-export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean; eyesAligned: boolean };
+export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob; sideImages?: Blob[] };
+/** Which side of the character a side picture was used for (null = not used: same side as an earlier picture). */
+export type SideUse = 'left' | 'right' | null;
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean; eyesAligned: boolean; sides: SideUse[]; sideMatch: number[] };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -719,9 +721,70 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
     return 1 - (visor[xi * 4 + 2] + 0.5) / DH;
   };
 
-  // Atlas: left half = front picture (edges padded); right half = back picture if given,
-  // otherwise nearest-edge colours of the front picture.
-  const atlas = canvas(tw * 2, th), ax2 = ctx2d(atlas);
+  // Side pictures (optional, left and/or right). Each is matched to the mesh seen from +X and from −X:
+  // the profile silhouette tells which way the face points, and so which side of the body it shows.
+  type SideView = { cam: 1 | -1; fit: Fit; depth: Float32Array; SW: number; SH: number; tile: HTMLCanvasElement };
+  const sideViews: Record<string, SideView> = {};
+  const sides: SideUse[] = [], sideMatch: number[] = [];
+  if (opts.sideImages?.length) {
+    const sgw = 96, sgh = Math.max(8, Math.min(256, Math.round((96 * size.y) / (size.z || 1))));
+    const profile = new Uint8Array(sgw * sgh); // seen from −X: image right = +Z
+    const SW = 200, SH = Math.max(16, Math.min(640, Math.round((SW * size.y) / (size.z || 1))));
+    const depthPlus = new Float32Array(SW * SH).fill(-Infinity), depthMinus = new Float32Array(SW * SH).fill(-Infinity);
+    for (const mesh of meshes) {
+      const geo = mesh.geometry as THREE.BufferGeometry, pos = geo.getAttribute('position'), idx = geo.index;
+      const tri = idx ? idx.count / 3 : pos.count / 3;
+      for (let t = 0; t < tri; t++) {
+        a.fromBufferAttribute(pos, idx ? idx.getX(t * 3) : t * 3).applyMatrix4(mesh.matrixWorld);
+        b.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 1) : t * 3 + 1).applyMatrix4(mesh.matrixWorld);
+        c.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 2) : t * 3 + 2).applyMatrix4(mesh.matrixWorld);
+        for (const [W2, H2, kind] of [[sgw, sgh, 0], [SW, SH, 1]] as const) {
+          const P = [a, b, c].map((q) => [((q.z - box.min.z) / (size.z || 1)) * W2, (1 - (q.y - box.min.y) / (size.y || 1)) * H2, q.x]);
+          const [[ax, ay, axx], [bx, by, bxx], [cx, cy, cxx]] = P;
+          const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+          if (Math.abs(den) < 1e-9) continue;
+          const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(W2 - 1, Math.ceil(Math.max(ax, bx, cx)));
+          const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(H2 - 1, Math.ceil(Math.max(ay, by, cy)));
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const px = x + 0.5, py = y + 0.5;
+            const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den;
+            const l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den, l3 = 1 - l1 - l2;
+            if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) continue;
+            const k = y * W2 + x;
+            if (kind === 0) { profile[k] = 1; continue; }
+            const xx = l1 * axx + l2 * bxx + l3 * cxx;
+            if (xx > depthPlus[k]) depthPlus[k] = xx;
+            if (-xx > depthMinus[k]) depthMinus[k] = -xx;
+          }
+        }
+      }
+    }
+    for (const blob of opts.sideImages) {
+      const bmp = await createImageBitmap(blob);
+      const an = analyse(bmp);
+      const sAspect = an.rect.w / an.rect.h;
+      const stw = Math.max(16, Math.round(sAspect >= 1 ? tile : tile * sAspect)), sth = Math.max(16, Math.round(sAspect >= 1 ? tile / sAspect : tile));
+      const sk = keyedTile(bmp, an.rect, an.bg, stw, sth);
+      bmp.close?.();
+      const pm = imageMask(sk, sgw, sgh);
+      const asMinus = iou(profile, pm, sgw, sgh, false), asPlus = iou(profile, pm, sgw, sgh, true);
+      const cam: 1 | -1 = asPlus > asMinus ? 1 : -1;
+      // character's left is +X when it faces +Z
+      const which: SideUse = (cam === 1) === (sgn > 0) ? 'left' : 'right';
+      sideMatch.push(Math.max(asPlus, asMinus));
+      if (sideViews[cam]) { sides.push(null); continue; }
+      const oriented = new Uint8Array(sgw * sgh);
+      for (let y = 0; y < sgh; y++) for (let x = 0; x < sgw; x++) oriented[y * sgw + x] = profile[y * sgw + (cam === 1 ? sgw - 1 - x : x)];
+      sideViews[cam] = { cam, fit: fitPicture(oriented, pm, sgw, sgh), depth: cam === 1 ? depthPlus : depthMinus, SW, SH, tile: padOpaque(sk) };
+      sides.push(which);
+    }
+  }
+
+  // Atlas, four tiles: front picture (edges padded) | back picture if given, otherwise nearest-edge colours
+  // of the front picture | side picture seen from +X | side picture seen from −X.
+  const atlas = canvas(tw * 4, th), ax2 = ctx2d(atlas);
+  if (sideViews[1]) ax2.drawImage(sideViews[1].tile, tw * 2, 0, tw, th);
+  if (sideViews[-1]) ax2.drawImage(sideViews[-1].tile, tw * 3, 0, tw, th);
   ax2.drawImage(padOpaque(keyed), 0, 0);
   let usedBackImage = false, backFlipped = false, backMatch = 0;
   if (opts.backImage) {
@@ -765,6 +828,17 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       g.copy(a).add(b).add(c).multiplyScalar(1 / 3);
       const seenFront = sgn * g.z >= zFront[cellOf(g)] - depthEps;
       const half = facing >= -0.15 && seenFront ? 0 : 0.5;
+      // Surfaces facing mostly sideways take the side picture of that side, when there is one and they are
+      // really seen from that side (not behind an arm, say).
+      let sideCam: 1 | -1 | 0 = 0;
+      if (Math.abs(n.x) > 0.55 && Math.abs(n.x) > Math.abs(n.z)) {
+        const cam: 1 | -1 = n.x > 0 ? 1 : -1, sv = sideViews[cam];
+        if (sv) {
+          const sx = Math.min(sv.SW - 1, Math.max(0, Math.floor(((g.z - box.min.z) / (size.z || 1)) * sv.SW)));
+          const sy = Math.min(sv.SH - 1, Math.max(0, Math.floor((1 - (g.y - box.min.y) / (size.y || 1)) * sv.SH)));
+          if (cam * g.x >= sv.depth[sy * sv.SW + sx] - depthEps) sideCam = cam;
+        }
+      }
       if (facing >= -0.15 && !seenFront) hidden++;
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
@@ -773,8 +847,16 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
         if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         let v = (p.y - box.min.y) / (size.y || 1);
-        if (half === 0) [u, v] = toPicture(u, visorV(p, v)); // front picture: silhouette-fitted + per-part detail alignment
-        uv[(i + k) * 2] = half + THREE.MathUtils.clamp(u, 0.001, 0.999) * 0.5;
+        let slot = half === 0 ? 0 : 1;
+        if (sideCam) {
+          const f = sideViews[sideCam].fit;
+          let su = (p.z - box.min.z) / (size.z || 1); // seen from −X: image right = +Z
+          if (sideCam === 1) su = 1 - su;
+          u = (su - f.tx - (1 - f.sx) / 2) / f.sx;
+          v = 1 - ((1 - v) - f.ty - (1 - f.sy) / 2) / f.sy;
+          slot = sideCam === 1 ? 2 : 3;
+        } else if (half === 0) [u, v] = toPicture(u, visorV(p, v)); // front picture: silhouette-fitted + per-part detail alignment
+        uv[(i + k) * 2] = (slot + THREE.MathUtils.clamp(u, 0.001, 0.999)) / 4;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
     }
@@ -792,5 +874,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0, eyesAligned: eyeShift !== 0 };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0, eyesAligned: eyeShift !== 0, sides, sideMatch };
 }
