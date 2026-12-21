@@ -34,6 +34,12 @@ function progressText(p: GenProgress): string {
 
 export default function App() {
   const [page, setPage] = useState('Create 3D');
+  const [rigFrameH, setRigFrameH] = useState(0);
+  useEffect(() => {
+    const on = (e: MessageEvent) => { if (e.origin === location.origin && typeof e.data?.vnxyRigHeight === 'number') setRigFrameH(Math.min(6000, Math.max(600, e.data.vnxyRigHeight))); };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, []);
   const [projects, setProjects] = useState<Project[]>(loadProjects);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Project | null>(null);
@@ -264,6 +270,7 @@ export default function App() {
             <button className="import-glb" onClick={() => colorize(!aiModel.colorBack)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
             <label className="import-glb"><ImagePlus size={15} /> Gambar belakang…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addBackImage(f); e.target.value = ''; }} /></label>
             <label className="import-glb"><ImagePlus size={15} /> Gambar samping…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addSideImage(f); e.target.value = ''; }} /></label>
+            <button className="import-glb" onClick={() => setPage('Rigging Studio')}><Layers3 size={15} /> Rigging Studio</button>
             <button className="import-glb" onClick={showRaw}><CircleSlash size={15} /> Tanpa warna</button>
           </>
           : <button className="import-glb" onClick={() => colorize('auto')}><Palette size={15} /> Warnai dari gambar</button>}
@@ -446,8 +453,8 @@ export default function App() {
     <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}>
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
-      {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.10</small></div>
+      {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{n === 'Animation Studio' && <small className="locked">SOON</small>}</button>)}
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.11</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
     {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}
@@ -562,7 +569,8 @@ export default function App() {
           <div className="notice"><AlertCircle size={16} /><span>Batasan jujur: GPU gratis Hugging Face memberi kuota harian kecil (sekitar 2 menit GPU per hari untuk pengunjung tanpa login, dihitung per jaringan/IP). Biasanya cukup untuk beberapa kali generate. Jika kuota habis, aplikasi menampilkan pesannya dan kamu bisa mencoba lagi besok. Hasil berupa bentuk 3D tanpa tekstur. Animasi: di 3D Viewer tekan "Tambah animasi…" lalu pilih file animasi Mixamo (GLB/FBX).</span></div>
         </section>}
 
-        {['Rigging Studio', 'Animation Studio', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />Rigging and animation are not active yet. AI generation uses a free Hugging Face Space. No paid service is connected.</div></section>}
+        {page === 'Rigging Studio' && <section className="panel rig-panel"><iframe title="Rigging Studio" className="rig-frame" style={rigFrameH ? { height: rigFrameH } : undefined} src={'/rigging-studio/' + ((aiModel?.projectId ?? selected?.id) ? '?id=' + encodeURIComponent((aiModel?.projectId ?? selected?.id)!) : '')} /></section>}
+        {['Animation Studio', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />Animation Studio is not active yet; rigging lives in Rigging Studio. AI generation uses a free Hugging Face Space. No paid service is connected.</div></section>}
 
         <footer>© 2026 VNXYTECH <span>Built for personal creation</span></footer>
       </div>

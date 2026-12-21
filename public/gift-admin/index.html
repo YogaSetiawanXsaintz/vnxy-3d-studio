@@ -76,12 +76,13 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.2.3 · 21 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
+  <div class="top"><span style="font-size:22px">🛠️</span><b>Panel Gift · Your Friends</b><span id="ver" class="pill" style="background:#0E2E4A;color:#00E5FF;cursor:pointer" title="Lihat yang baru">v3.3 · 21 Des</span><span id="who" class="pill hide">pembuat</span><button id="logout" class="btn2 hide">Keluar</button></div>
 
   <div id="news" class="card hide">
     <div style="display:flex;justify-content:space-between;align-items:center"><b>🆕 Yang baru di panel</b><span id="newsX" style="cursor:pointer;color:var(--muted);font-size:18px">✕</span></div>
     <div class="small" style="line-height:1.6;margin-top:6px">
-      <b style="color:var(--acc)">v3.2.3 · 21 Des</b> — Perbaikan "tali wayang": paha, ujung baju, tas & tali di dekat tangan tidak ikut terseret saat lengan diangkat. Lengan baju/sarung tangan terpisah ikut lengan seluruhnya.<br>
+      <b style="color:var(--acc)">v3.3 · 21 Des</b> — Terhubung dengan <b>Rigging Studio</b> di VNXY 3D Studio: karakter yang sudah di-rig di sana otomatis membawa bentuk tubuh, sambungan &amp; gerakannya saat dipilih dari My Characters. Tombol "Jadikan gift" di Rigging Studio langsung membuka panel ini.<br>
+      <b>v3.2.3 · 21 Des</b> — Perbaikan "tali wayang": paha, ujung baju, tas & tali di dekat tangan tidak ikut terseret saat lengan diangkat. Lengan baju/sarung tangan terpisah ikut lengan seluruhnya.<br>
       <b>v3.2.2 · 20 Des</b> — Perbaikan: seluruh tangan/sarung tangan ikut lengan walau titik ujung tangan ditaruh di tengah tangan (tidak melar jadi paku lagi).<br>
       <b>v3.2.1 · 20 Des</b> — Perbaikan: lengan figur kini benar-benar mengikuti titik bahu → titik ujung tangan masing-masing (sebelumnya ujung lengan bisa tertarik ke pinggul bila pinggul di bawah tangan).<br>
       <b>v3.2 · 20 Des</b> — Bagian <b>Sambungan</b> di langkah 2: slider Kelenturan (tajam ↔ lentur) & Tebal lengan (tipis ↔ tebal) dengan tombol rekomendasi. Lengan figur kini mengikuti garis bahu → ujung tangan, jadi badan yang lebar tidak ikut terseret.<br>
@@ -119,7 +120,8 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
         <b id="ftitle">Gift baru</b>
         <label>1 · Model 3D</label>
         <div class="seg" id="srcSeg"><button data-s="mine" class="on">Dari My Characters</button><button data-s="file">Unggah GLB</button></div>
-        <div id="srcMine"><select id="mine"></select><div class="hint" id="mineHint"></div></div>
+        <div id="srcMine"><select id="mine"></select><div class="hint" id="mineHint"></div>
+        <div class="hint hide" id="studioRig" style="color:#39FF88">✓ Bentuk tubuh, sambungan &amp; gerakan diambil dari Rigging Studio (VNXY 3D Studio). Masih bisa diubah di bawah.</div></div>
         <div id="srcFile" class="hide"><input id="glb" type="file" accept=".glb,model/gltf-binary"><div class="hint">File .glb maks 30 MB (hasil VNXY 3D Studio, Hunyuan, dll).</div></div>
         <div id="keepModel" class="hint hide">Model lama tetap dipakai. Pilih model lain di atas untuk menggantinya.</div>
         <label>Tekstur terpisah (opsional, untuk GLB tanpa warna)</label>
@@ -291,6 +293,7 @@ function signedIn() {
   $('login').classList.add('hide'); $('panel').classList.remove('hide');
   $('who').classList.remove('hide'); $('logout').classList.remove('hide');
   showTab('list');
+  studioPick();
 }
 $('go').onclick = function () {
   var p = $('pass').value; if (!p) return;
@@ -387,6 +390,7 @@ function resetForm() {
   $('gactive').checked = true; $('ftitle').textContent = 'Gift baru'; $('codeKeep').classList.add('hide');
   $('cancelEdit').classList.add('hide'); $('keepModel').classList.add('hide'); say($('smsg'), '');
   setTpl('figur');
+  $('studioRig').classList.add('hide');
 }
 function editGift(g) {
   var c = g.chars[0] || {};
@@ -427,6 +431,7 @@ $('glb').onchange = function () {
   var f = this.files[0]; if (!f) return;
   if (f.size > 30 * 1024 * 1024) { alert('File lebih dari 30 MB.'); this.value = ''; return; }
   if (!$('cname').value) $('cname').value = f.name.replace(/\.glb$/i, '').slice(0, 24);
+  $('studioRig').classList.add('hide');
   setModel(f);
 };
 $('tex').onchange = function () {
@@ -460,9 +465,33 @@ $('mine').onchange = function () {
   (p.hasTexture ? idb('tex:' + p.id) : Promise.resolve(null)).then(function (b) { return b || idb('model:' + p.id); }).then(function (b) {
     if (!b) { alert('Model tidak ditemukan di browser ini.'); return; }
     if (!$('cname').value) $('cname').value = (p.name || '').replace(/\.[a-z]+$/i, '').slice(0, 24);
-    setModel(b instanceof Blob ? b : new Blob([b], { type: 'model/gltf-binary' }));
+    // Bentuk tubuh dari Rigging Studio (VNXY 3D Studio), kalau karakter ini sudah di-rig di sana
+    return idb('rig:' + p.id).then(function (r) {
+      var used = false;
+      try { used = applyStudioRig(typeof r === 'string' ? JSON.parse(r) : r); } catch (e) { used = false; }
+      $('studioRig').classList.toggle('hide', !used);
+      setModel(b instanceof Blob ? b : new Blob([b], { type: 'model/gltf-binary' }));
+    });
   });
 };
+function applyStudioRig(r) {
+  if (!r || !TPLS[r.tpl]) return false;
+  F.tpl = r.tpl;
+  Object.keys(r.joints || {}).forEach(function (k) { F.joints[k] = copyJ(r.joints[k]); });
+  Object.keys(r.views || {}).forEach(function (k) { F.views[k] = r.views[k]; });
+  ['bodyW', 'tailDepth', 'blend', 'cap', 'yaw'].forEach(function (k) { if (r[k] != null) F[k] = +r[k]; });
+  setTpl(F.tpl, true);
+  if (r.fx) { var all = fxFor(F.tpl); F.fx = r.fx.filter(function (k) { return all.indexOf(k) >= 0; }); setTpl(F.tpl, true); }
+  return true;
+}
+// Dibuka dari Rigging Studio (tombol "Jadikan gift"): /gift-admin/?rig=<id proyek>
+var STUDIO_PICK = new URLSearchParams(location.search).get('rig');
+function studioPick() {
+  if (!STUDIO_PICK) return;
+  var id = STUDIO_PICK; STUDIO_PICK = null;
+  showTab('add');
+  if (MINE.some(function (p) { return p.id === id; })) { $('mine').value = id; $('mine').onchange(); }
+}
 
 // ---------- Bentuk tubuh (templat) ----------
 var TPLS = {
@@ -863,7 +892,7 @@ $('xDel').onclick = function () {
 };
 
 // ---------- Versi & yang baru ----------
-var PANEL_VER = 'v3.2.3';
+var PANEL_VER = 'v3.3';
 $('ver').onclick = function () { $('news').classList.toggle('hide'); };
 $('newsX').onclick = function () { $('news').classList.add('hide'); try { localStorage.setItem('yf_panel_seen', PANEL_VER); } catch (e) {} };
 try { if (localStorage.getItem('yf_panel_seen') !== PANEL_VER) $('news').classList.remove('hide'); } catch (e) {}
