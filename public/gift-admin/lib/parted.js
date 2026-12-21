@@ -337,8 +337,8 @@
       adj[fill[A]++] = B; adj[fill[A]++] = D; adj[fill[B]++] = A; adj[fill[B]++] = D; adj[fill[D]++] = A; adj[fill[D]++] = B;
     }
     // zona & sisi tiap titik gabungan
-    var zone = new Int8Array(nw), wu = new Float32Array(nw), wv = new Float32Array(nw);
-    for (var i2 = 0; i2 < n; i2++) { var c2 = nxy(i2); wu[wid[i2]] = c2[0]; wv[wid[i2]] = c2[1]; }
+    var zone = new Int8Array(nw), wu = new Float32Array(nw), wv = new Float32Array(nw), wz = new Float32Array(nw), Hh = C.capRef.H || 1;
+    for (var i2 = 0; i2 < n; i2++) { var c2 = nxy(i2); wu[wid[i2]] = c2[0]; wv[wid[i2]] = c2[1]; wz[wid[i2]] = -pa[i2 * 3 + 2] / Hh; }
     var compN = new Map(), compIn = new Map();
     for (var w = 0; w < nw; w++) {
       zone[w] = wv[w] >= C.headBottom ? C.arm(wu[w], wv[w]) : 0;
@@ -348,6 +348,21 @@
     var ok = new Int8Array(nw), queue = new Int32Array(nw), qh = 0, qt = 0, wholeC = new Map();
     R.segs.forEach(function (S) {
       var side = S[0], hx = S[3] * k, hy = S[4], tag = side < 0 ? ':L' : ':R', hasHand = new Set(), near = new Uint8Array(nw);
+      // garis lengan 3D (kedalaman z bahu & tangan = median titik di sekitarnya), dalam satuan tinggi
+      var ax = S[1] * k, ay = S[2], zs = [], zh = [];
+      for (var w0 = 0; w0 < nw; w0++) {
+        var ex = wu[w0] * k, ey = wv[w0];
+        if (Math.hypot(ex - ax, ey - ay) < cap) zs.push(wz[w0]);
+        if (Math.hypot(ex - hx, ey - hy) < cap * 0.6) zh.push(wz[w0]);
+      }
+      function med(a, d) { if (!a.length) return d; a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; }
+      var az = med(zs, 0), hz = med(zh, az), ddx = hx - ax, ddy = hy - ay, ddz = hz - az, LL = ddx * ddx + ddy * ddy + ddz * ddz || 1e-9;
+      // jarak 3D ke garis lengan: tas di punggung, kerudung di dada, sisi badan tidak ikut lengan
+      function far3(w) {
+        var ex = wu[w] * k - ax, ey = wv[w] - ay, ez = wz[w] - az, t = Math.max(0, Math.min(1, (ex * ddx + ey * ddy + ez * ddz) / LL));
+        var d = Math.hypot(ex - ddx * t, ey - ddy * t, ez - ddz * t);
+        return d > cap * (t > 0.8 ? 1.5 : 0.95);
+      }
       for (var w1 = 0; w1 < nw; w1++) {
         var z1 = zone[w1]; if (!z1 || (z1 < 0 ? -1 : 1) !== side) continue;
         var dx = wu[w1] * k - hx, dy = wv[w1] - hy;
@@ -360,6 +375,7 @@
         // yang juga memuat tangan (model satu mesh). Tas/tali/badan yang hanya "kebetulan menimpa" tidak.
         // mesh menyatu (hasil AI): di ketinggian kaki, bagian yang lebih ke dalam dari sisi dalam tangan = paha/pinggul
         if (frac < 0.6 && wv[w2] > C.legTop && Math.abs(wu[w2] - 0.5) * k < Math.abs(S[3] - 0.5) * k - cap * 0.6) continue;
+        if (frac < 0.6 && far3(w2)) continue;
         if (frac >= 0.6 || near[w2] || (z === side && hasHand.has(r2))) { ok[w2] = side; queue[qt++] = w2; }
         // potongan lengan terpisah (lengan baju, sarung tangan): SELURUHNYA ikut lengan, termasuk ujungnya
         // yang sedikit keluar zona -> tidak ada "sayap" kain yang melar ke badan
@@ -372,6 +388,7 @@
           var v = adj[e]; if (ok[v]) continue;
           var zv = zone[v]; if (!zv || (zv < 0 ? -1 : 1) !== side) continue;
           if (wv[v] > C.legTop && Math.abs(wu[v] - 0.5) * k < Math.abs(S[3] - 0.5) * k - cap * 0.6) continue;
+          if (far3(v)) continue;
           ok[v] = side; queue[qt++] = v;
         }
       }
@@ -392,7 +409,7 @@
     var mat = mats.length === 1 ? mats[0] : mats;
     geo.computeBoundingBox();
     var mn = geo.boundingBox.min, mx = geo.boundingBox.max, Wd = mx.x - mn.x, Hd = mx.y - mn.y;
-    if (C.capRef) C.capRef.aspect = Wd / Hd;
+    if (C.capRef) { C.capRef.aspect = Wd / Hd; C.capRef.H = Hd; }
     function P(nx, ny) { return new T.Vector3(mn.x + nx * Wd, mx.y - ny * Hd, 0); }
 
     // ---- kulit lentur: tulang di tiap sendi (+ siku & lutut otomatis) ----
