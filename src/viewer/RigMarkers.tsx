@@ -19,15 +19,20 @@ type Props = {
   onCancel: () => void;
   onFlip: () => void;
   onConfirm: (m: Markers) => void;
+  /** Shown in the page instead of as a pop-up (Rigging Studio). */
+  inline?: boolean;
+  step?: string;
+  confirmLabel?: string;
+  initial?: Markers;
 };
 
 /** Front view of the character with draggable joint markers (like Mixamo's auto-rigger). */
-export default function RigMarkers({ prep, animName, busy, onCancel, onFlip, onConfirm }: Props) {
+export default function RigMarkers({ prep, animName, busy, onCancel, onFlip, onConfirm, inline, step, confirmLabel, initial }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [markers, setMarkers] = useState<Markers>(() => structuredClone(prep.guess));
+  const [markers, setMarkers] = useState<Markers>(() => structuredClone(initial ?? prep.guess));
   const [mirror, setMirror] = useState(true);
   const drag = useRef<MarkerKey | null>(null);
-  useEffect(() => { setMarkers(structuredClone(prep.guess)); }, [prep]);
+  useEffect(() => { setMarkers(structuredClone(initial ?? prep.guess)); }, [prep, initial]);
 
   // View: fit the model's front (x, y) into the canvas with a small margin.
   const view = useMemo(() => {
@@ -95,12 +100,12 @@ export default function RigMarkers({ prep, animName, busy, onCancel, onFlip, onC
 
   const bones: [MarkerKey, MarkerKey][] = [['neck', 'groin'], ['shoulderL', 'elbowL'], ['elbowL', 'wristL'], ['shoulderR', 'elbowR'], ['elbowR', 'wristR'], ['groin', 'kneeL'], ['groin', 'kneeR'], ['neck', 'shoulderL'], ['neck', 'shoulderR']];
 
-  return <div className="rig-modal" role="dialog" aria-label="Pasang titik sendi">
+  return <div className={inline ? 'rig-inline' : 'rig-modal'} role={inline ? undefined : 'dialog'} aria-label="Pasang titik sendi">
     <div className="rig-box">
       <div className="rig-head">
-        <div><span className="step">TAMBAH ANIMASI · {animName}</span><h2>Cek titik sendi karakter</h2>
+        <div><span className="step">{step ?? `TAMBAH ANIMASI · ${animName}`}</span><h2>Cek titik sendi karakter</h2>
           <p>Titik sudah ditebak otomatis. Geser titik yang meleset ke tengah sendi: leher, bahu, siku, pergelangan, selangkangan, lutut. Wajah karakter harus terlihat (menghadap kamu).</p></div>
-        <button className="rig-x" onClick={onCancel} aria-label="Tutup"><X size={18} /></button>
+        {!inline && <button className="rig-x" onClick={onCancel} aria-label="Tutup"><X size={18} /></button>}
       </div>
       <div className="rig-stage" onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerLeave={() => { drag.current = null; }}>
         <canvas ref={canvas} className="rig-canvas" style={{ aspectRatio: `${view.cw} / ${view.ch}` }} />
@@ -119,7 +124,7 @@ export default function RigMarkers({ prep, animName, busy, onCancel, onFlip, onC
         <label className="rig-check"><input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} /> Simetris (kiri = kanan)</label>
         <button className="import-glb" onClick={() => setMarkers(structuredClone(prep.guess))} disabled={busy}><RotateCcw size={14} /> Tebak ulang</button>
         <button className="import-glb" onClick={onFlip} disabled={busy} title="Pakai jika yang terlihat adalah punggung karakter"><FlipHorizontal2 size={14} /> Putar 180°</button>
-        <button className="primary" onClick={() => onConfirm(markers)} disabled={busy}>{busy ? <><Loader2 size={15} className="spin" /> Memproses…</> : <><Check size={15} /> Pasang & gerakkan</>}</button>
+        <button className="primary" onClick={() => onConfirm(markers)} disabled={busy}>{busy ? <><Loader2 size={15} className="spin" /> Memproses…</> : <><Check size={15} /> {confirmLabel ?? 'Pasang & gerakkan'}</>}</button>
       </div>
     </div>
   </div>;
