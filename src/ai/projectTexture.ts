@@ -29,19 +29,22 @@ const canvas = (w: number, h: number) => {
 };
 const ctx2d = (c: HTMLCanvasElement) => c.getContext('2d', { willReadFrequently: true })!;
 
-/** Background colour (average of the corners) and character bounding box. */
-function analyse(img: ImageBitmap): { bg: number[]; rect: Rect } {
+/** Background colour (average of the corners; null when the corners are transparent) and character bounding box. */
+function analyse(img: ImageBitmap): { bg: number[] | null; rect: Rect } {
   const scale = Math.min(1, 400 / Math.max(img.width, img.height));
   const c = canvas(img.width * scale, img.height * scale), x = ctx2d(c);
   x.drawImage(img, 0, 0, c.width, c.height);
   const d = x.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
   const at = (px: number, py: number) => { const i = (py * w + px) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
   const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
-  const bg = [0, 1, 2].map((k) => corners.reduce((a, cc) => a + cc[k], 0) / 4);
+  // A PNG with a transparent background has no background colour: its transparent pixels read as black,
+  // and keying "black" would also cut out black hair, trousers, shoes… So then only the alpha counts.
+  const transparent = corners.filter((cc) => cc[3] < 128).length >= 2;
+  const bg = transparent ? null : [0, 1, 2].map((k) => corners.reduce((a, cc) => a + cc[k], 0) / 4);
   let minX = w, minY = h, maxX = -1, maxY = -1;
   for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
     const [r, g, b, a] = at(px, py);
-    if (a < 128 || Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) < 60) continue;
+    if (a < 128 || (bg && Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) < 60)) continue;
     if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py;
   }
   const rect = maxX < 0 ? { x: 0, y: 0, w: img.width, h: img.height }
@@ -50,13 +53,13 @@ function analyse(img: ImageBitmap): { bg: number[]; rect: Rect } {
 }
 
 /** The character cropped to its bounding box, with the background made transparent. */
-function keyedTile(img: ImageBitmap, r: Rect, bg: number[], tw: number, th: number): HTMLCanvasElement {
+function keyedTile(img: ImageBitmap, r: Rect, bg: number[] | null, tw: number, th: number): HTMLCanvasElement {
   const c = canvas(tw, th), x = ctx2d(c);
   x.imageSmoothingQuality = 'high';
   x.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
   const id = x.getImageData(0, 0, c.width, c.height), d = id.data;
   for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] < 128 || Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < 60) d[i + 3] = 0;
+    if (d[i + 3] < 128 || (bg && Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < 60)) d[i + 3] = 0;
     else d[i + 3] = 255;
   }
   x.putImageData(id, 0, 0);
