@@ -303,7 +303,21 @@ function partShifts(depth: Float32Array, lum: Float32Array, alpha: Uint8Array, W
     // only move when the details really line up better
     // Only refine parts whose details already roughly correspond (e.g. buttons near their bumps);
     // big shapes like an open mouth give unreliable scores, so such parts stay as fitted.
+    // …and never at the cost of the whole outline: if moving this part makes the picture stick out of the
+    // model (e.g. the whole body sliding up onto the hood), the details matched by accident.
+    const wholeIou = (dx: number, dy: number) => {
+      let inter = 0, uni = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const inPart = y >= y0 && y < y1, sx = x + (inPart ? dx : 0), sy = y + (inPart ? dy : 0);
+        const q = sx >= 0 && sy >= 0 && sx < W && sy < H ? alpha[sy * W + sx] : 0, m = valid[y * W + x];
+        if (m && q) inter++; if (m || q) uni++;
+      }
+      return uni ? inter / uni : 0;
+    };
     if (base.ncc < 0.15 || best.ncc < base.ncc + 0.05 || best.s < base.s + 0.01) continue;
+    // A best match at the very edge of the search range means no real match was found inside it.
+    if (Math.abs(best.dy) >= lim || Math.abs(best.dx) >= limX) continue;
+    if (wholeIou(best.dx, best.dy) < wholeIou(0, 0) - 0.1) continue;
     moved++;
     for (let y = y0; y < y1; y++) { fx[y] = best.dx; fy[y] = best.dy; }
   }
@@ -445,11 +459,21 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   }
   const shifts = partShifts(fDepth, fLum, fAlpha, FW, FH);
 
+  /** front-side (u, v) of the mesh → (u, v) in the picture */
+  const toPicture = (fu: number, v: number): [number, number] => {
+    if (shifts) {
+      const row = Math.min(FH - 1, Math.max(0, Math.floor((1 - v) * FH)));
+      fu += shifts.fx[row] / FW;
+      v -= shifts.fy[row] / FH;
+    }
+    return [picU(fu), picV(v)];
+  };
+
   // Visors (cap brims, hat rims, thick fringes): the AI often makes them stick out further and lower
   // than in the picture, so the forehead/eyebrows/eyes of the picture land on the brim and look like
   // glasses. Find a wide ledge in the upper half (depth drops sharply going down) and colour the brim
   // front + underside with the picture just above it (the cap itself).
-  const visor = new Int32Array(DW * 3).fill(-1); // per column: zoneStart, zoneEnd, sourceRow
+  const visor = new Int32Array(DW * 4).fill(-1); // per column: zoneStart, zoneEnd, sourceRow, ledgeRow
   const visorFace = new Float32Array(DW);
   let visorColumns = 0;
   {
@@ -478,8 +502,40 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       for (let y = Math.max(0, Math.round(med - DH * 0.1)); y < Math.min(DH, Math.round(med + DH * 0.15)); y++)
         for (let x = 0; x < DW; x++) regionMax = Math.max(regionMax, zFront[y * DW + x]);
       if (src > 0 && width > 0 && cols.length >= width * 0.5 && lz >= regionMax - size.y * 0.02) {
+        // Where does the cap end in the picture? If the picture shows the cap higher than the AI shaped it
+        // (forehead visible), the forehead would land on the cap; so colour everything from there down to
+        // the brim with the cap's own colour.
+        const rgb = (x: number, y: number): number[] | null => {
+          const fu = fromBack ? 1 - (x + 0.5) / DW : (x + 0.5) / DW;
+          const [pu, pv] = toPicture(fu, 1 - (y + 0.5) / DH);
+          const px = Math.floor(pu * tw), py = Math.floor((1 - pv) * th);
+          if (px < 0 || py < 0 || px >= tw || py >= th) return null;
+          const k = (py * tw + px) * 4;
+          return pd[k + 3] < 128 ? null : [pd[k], pd[k + 1], pd[k + 2]];
+        };
+        const edges: number[] = [];
         for (const x of cols) {
-          visor[x * 3] = firstLedge[x] - m; visor[x * 3 + 1] = ledgeEnd[x]; visor[x * 3 + 2] = Math.max(0, firstLedge[x] - m - 1);
+          let top = 0;
+          while (top < DH && zFront[top * DW + x] === -Infinity) top++;
+          const r0 = top + Math.round(DH * 0.015), ref = [0, 0, 0];
+          let n = 0;
+          for (let y = r0; y < r0 + 4; y++) { const c = rgb(x, y); if (c) { ref[0] += c[0]; ref[1] += c[1]; ref[2] += c[2]; n++; } }
+          if (!n) continue;
+          ref[0] /= n; ref[1] /= n; ref[2] /= n;
+          let run = 0;
+          for (let y = r0 + 4; y < Math.min(DH, ledgeEnd[x] + Math.round(DH * 0.04)); y++) {
+            const c = rgb(x, y);
+            const far = !c || Math.hypot(c[0] - ref[0], c[1] - ref[1], c[2] - ref[2]) > 70;
+            run = far ? run + 1 : 0;
+            if (run === 2) { edges.push(y - 1); break; }
+          }
+        }
+        edges.sort((p, q) => p - q);
+        const capEnd = edges.length >= cols.length * 0.3 ? edges[edges.length >> 1] : Infinity;
+        for (const x of cols) {
+          const start = Math.min(firstLedge[x] - m, capEnd);
+          visor[x * 4] = start; visor[x * 4 + 1] = ledgeEnd[x]; visor[x * 4 + 2] = Math.max(0, Math.min(firstLedge[x] - m, capEnd - 2) - 1);
+          visor[x * 4 + 3] = firstLedge[x];
           visorFace[x] = zFront[Math.min(DH - 1, ledgeEnd[x]) * DW + x];
         }
         visorColumns = cols.length;
@@ -490,19 +546,11 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const visorV = (p: THREE.Vector3, v: number) => {
     if (!visorColumns) return v;
     const [x, y] = toD(p), xi = Math.min(DW - 1, Math.max(0, Math.floor(x))), yi = Math.floor(y);
-    const z0 = visor[xi * 3];
-    if (z0 < 0 || yi < z0 || yi > visor[xi * 3 + 1]) return v;
-    if (sgn * p.z < visorFace[xi] + size.y * 0.0125) return v; // the face behind the brim keeps its colours
-    return 1 - (visor[xi * 3 + 2] + 0.5) / DH;
-  };
-  /** front-side (u, v) of the mesh → (u, v) in the picture */
-  const toPicture = (fu: number, v: number): [number, number] => {
-    if (shifts) {
-      const row = Math.min(FH - 1, Math.max(0, Math.floor((1 - v) * FH)));
-      fu += shifts.fx[row] / FW;
-      v -= shifts.fy[row] / FH;
-    }
-    return [picU(fu), picV(v)];
+    const z0 = visor[xi * 4];
+    if (z0 < 0 || yi < z0 || yi > visor[xi * 4 + 1]) return v;
+    // below the brim edge, the face behind the brim keeps its colours
+    if (yi >= visor[xi * 4 + 3] && sgn * p.z < visorFace[xi] + size.y * 0.0125) return v;
+    return 1 - (visor[xi * 4 + 2] + 0.5) / DH;
   };
 
   // Atlas: left half = front picture (edges padded); right half = back picture if given,
