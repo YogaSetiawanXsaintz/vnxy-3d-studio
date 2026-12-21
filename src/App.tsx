@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Upload, Box, Layers3, WandSparkles, FolderOpen, Activity, Settings, Trash2, Image as ImageIcon, Menu, X, AlertCircle, Sparkles, FileBox, Shapes, Eraser, Download, Loader2, CircleStop, Palette, FlipHorizontal2, CircleSlash, Bone, ImagePlus, Footprints } from 'lucide-react';
 import ThreeViewer, { type ModelInfo, type ViewerSource } from './viewer/ThreeViewer';
-import { deleteBack, deleteImage, deleteModel, deleteTextured, getBack, getImage, getModel, getTextured, putBack, putImage, putModel, putTextured } from './lib/imageStore';
+import { deleteBack, deleteImage, deleteModel, deleteSide, deleteTextured, getBack, getImage, getModel, getSide, getTextured, putBack, putImage, putModel, putSide, putTextured } from './lib/imageStore';
+import type { Side } from './lib/imageStore';
 import { projectImageOntoModel } from './ai/projectTexture';
 import { simpleRig } from './ai/simpleRig';
 import { animateRigged, inspectCharacter, loadAnimation, rigAndAnimate, type AnimResult, type AnimSource, type Markers, type ModelPrep } from './ai/animRig';
@@ -12,7 +13,7 @@ import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } 
  * `image` = legacy field (old versions saved a temporary blob: URL here, which breaks after reload).
  * `stored` = true when the original image file is saved in IndexedDB (see lib/imageStore.ts).
  */
-type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean; colorBack?: boolean; hasBack?: boolean };
+type Project = { id: string; name: string; image: string; created: string; stored?: boolean; hasModel?: boolean; hasTexture?: boolean; colorBack?: boolean; hasBack?: boolean; sidesStored?: Side[] };
 
 const DB = 'vnxy-3d-studio-projects';
 function loadProjects(): Project[] {
@@ -56,6 +57,7 @@ export default function App() {
   const rawModels = useRef<Record<string, Blob>>({});
   const refImages = useRef<Record<string, Blob>>({});
   const backImages = useRef<Record<string, Blob>>({});
+  const sideImages = useRef<Record<string, Partial<Record<Side, Blob>>>>({});
   const importedFile = useRef<File | null>(null);
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
   const abortGen = useRef<AbortController | null>(null);
@@ -177,7 +179,7 @@ export default function App() {
     return `${how}${fitText} ${backText} Jika wajah tampak di belakang, tekan "Balik arah warna".`;
   };
 
-  const colorize = async (fromBack: boolean | 'auto', keepSide = false) => {
+  const colorize = async (fromBack: boolean | 'auto', keepSide = false, newSide?: File) => {
     if (!aiModel || coloring) return;
     const id = aiModel.projectId;
     const project = projects.find((p) => p.id === id);
@@ -191,13 +193,33 @@ export default function App() {
       rawModels.current[id] = raw;
       const back = backImages.current[id] ?? (project?.hasBack ? await getBack(id).catch(() => undefined) : undefined);
       if (back) backImages.current[id] = back;
-      const res = await projectImageOntoModel(raw, img, { fromBack, backImage: back });
+      // side pictures: the new one first (it wins if it shows the same side as a stored one)
+      const stored = sideImages.current[id] ?? {};
+      for (const sd of project?.sidesStored ?? []) if (!stored[sd]) { const bl = await getSide(id, sd).catch(() => undefined); if (bl) stored[sd] = bl; }
+      sideImages.current[id] = stored;
+      const sideList: Blob[] = [];
+      if (newSide) sideList.push(newSide);
+      for (const sd of ['left', 'right'] as Side[]) if (stored[sd]) sideList.push(stored[sd]!);
+      const res = await projectImageOntoModel(raw, img, { fromBack, backImage: back, sideImages: sideList });
+      let sideText = '';
+      if (newSide) {
+        const got = res.sides[0];
+        if (got) {
+          stored[got] = newSide;
+          let ok = true;
+          try { await putSide(id, got, newSide); } catch { ok = false; }
+          if (ok) setProjects((v) => v.map((p) => (p.id === id ? { ...p, sidesStored: Array.from(new Set([...(p.sidesStored ?? []), got])) } : p)));
+          sideText = ` Gambar samping dipakai untuk sisi ${got === 'left' ? 'kiri' : 'kanan'} karakter — sisi yang terlihat saat wajahnya menghadap ke ${got === 'left' ? 'kiri' : 'kanan'} layar (cocok ${Math.round((res.sideMatch[0] ?? 0) * 100)}%).`;
+        }
+      } else if (res.sides.some(Boolean)) {
+        sideText = ` Gambar samping dipakai untuk sisi ${res.sides.filter(Boolean).map((x) => (x === 'left' ? 'kiri' : 'kanan')).join(' dan ')}.`;
+      }
       let saved = true;
       try { await putTextured(id, res.blob); } catch { saved = false; }
       if (saved) setProjects((v) => v.map((p) => (p.id === id ? { ...p, hasTexture: true, colorBack: res.fromBack } : p)));
       keepNotice.current = true;
       showModel(id, res.blob, baseName(project?.name || 'model') + '-3d-warna.glb', true, res.fromBack);
-      setNotice(colorNotice(keepSide ? 'keep' : fromBack, res));
+      setNotice(colorNotice(keepSide ? 'keep' : fromBack, res) + sideText);
     } catch (e) {
       setNotice('Gagal menempel warna: ' + ((e as Error)?.message || String(e)));
     } finally {
@@ -217,6 +239,13 @@ export default function App() {
     await colorize(aiModel.colorBack ?? 'auto', aiModel.colorBack !== undefined);
   };
 
+  /** Use a picture of the character seen from the side (left or right — detected automatically), then recolour. */
+  const addSideImage = async (img: File) => {
+    if (!aiModel || coloring) return;
+    if (!img.type.startsWith('image/')) { setNotice('Pilih file gambar JPG, PNG, atau WEBP untuk tampak samping.'); return; }
+    await colorize(aiModel.colorBack ?? 'auto', aiModel.colorBack !== undefined, img);
+  };
+
   const showRaw = async () => {
     if (!aiModel) return;
     const id = aiModel.projectId;
@@ -234,6 +263,7 @@ export default function App() {
           ? <>
             <button className="import-glb" onClick={() => colorize(!aiModel.colorBack)}><FlipHorizontal2 size={15} /> Balik arah warna</button>
             <label className="import-glb"><ImagePlus size={15} /> Gambar belakang…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addBackImage(f); e.target.value = ''; }} /></label>
+            <label className="import-glb"><ImagePlus size={15} /> Gambar samping…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addSideImage(f); e.target.value = ''; }} /></label>
             <button className="import-glb" onClick={showRaw}><CircleSlash size={15} /> Tanpa warna</button>
           </>
           : <button className="import-glb" onClick={() => colorize('auto')}><Palette size={15} /> Warnai dari gambar</button>}
@@ -262,6 +292,9 @@ export default function App() {
     deleteTextured(id).catch(() => { /* nothing stored */ });
     deleteBack(id).catch(() => { /* nothing stored */ });
     delete backImages.current[id];
+    deleteSide(id, 'left').catch(() => { /* nothing stored */ });
+    deleteSide(id, 'right').catch(() => { /* nothing stored */ });
+    delete sideImages.current[id];
     delete rawModels.current[id];
     setProjects((v) => v.filter((p) => p.id !== id));
     if (selected?.id === id) setSelected(null);
@@ -414,7 +447,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{['Rigging Studio', 'Animation Studio'].includes(n) && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.9.9</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.10</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
     {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}

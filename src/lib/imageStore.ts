@@ -60,3 +60,9 @@ const backKey = (id: string) => 'back:' + id;
 export const putBack = (id: string, img: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(img, backKey(id)));
 export const getBack = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(backKey(id)));
 export const deleteBack = (id: string) => run<undefined>('readwrite', (s) => s.delete(backKey(id)));
+/** Optional side pictures (character's left / right side). */
+export type Side = 'left' | 'right';
+const sideKey = (id: string, side: Side) => 'side-' + side + ':' + id;
+export const putSide = (id: string, side: Side, img: Blob) => run<IDBValidKey>('readwrite', (s) => s.put(img, sideKey(id, side)));
+export const getSide = (id: string, side: Side) => run<Blob | undefined>('readonly', (s) => s.get(sideKey(id, side)));
+export const deleteSide = (id: string, side: Side) => run<undefined>('readwrite', (s) => s.delete(sideKey(id, side)));
