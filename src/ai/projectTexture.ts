@@ -18,7 +18,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  * Honest limits: back and sides are estimates.
  */
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob };
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean; eyesAligned: boolean };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -475,7 +475,16 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // front + underside with the picture just above it (the cap itself).
   const visor = new Int32Array(DW * 4).fill(-1); // per column: zoneStart, zoneEnd, sourceRow, ledgeRow
   const visorFace = new Float32Array(DW);
-  let visorColumns = 0;
+  let visorColumns = 0, visorLedge = -1;
+  /** picture colour at mesh column x, mesh row y (front frame, after all alignment so far) */
+  const rgb = (x: number, y: number): number[] | null => {
+    const fu = fromBack ? 1 - (x + 0.5) / DW : (x + 0.5) / DW;
+    const [pu, pv] = toPicture(fu, 1 - (y + 0.5) / DH);
+    const px = Math.floor(pu * tw), py = Math.floor((1 - pv) * th);
+    if (px < 0 || py < 0 || px >= tw || py >= th) return null;
+    const k = (py * tw + px) * 4;
+    return pd[k + 3] < 128 ? null : [pd[k], pd[k + 1], pd[k + 2]];
+  };
   {
     const T = size.y * 0.025, m = Math.round(DH * 0.06), firstLedge = new Int32Array(DW).fill(-1), ledgeEnd = new Int32Array(DW);
     for (let x = 0; x < DW; x++) {
@@ -505,14 +514,6 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // Where does the cap end in the picture? If the picture shows the cap higher than the AI shaped it
         // (forehead visible), the forehead would land on the cap; so colour everything from there down to
         // the brim with the cap's own colour.
-        const rgb = (x: number, y: number): number[] | null => {
-          const fu = fromBack ? 1 - (x + 0.5) / DW : (x + 0.5) / DW;
-          const [pu, pv] = toPicture(fu, 1 - (y + 0.5) / DH);
-          const px = Math.floor(pu * tw), py = Math.floor((1 - pv) * th);
-          if (px < 0 || py < 0 || px >= tw || py >= th) return null;
-          const k = (py * tw + px) * 4;
-          return pd[k + 3] < 128 ? null : [pd[k], pd[k + 1], pd[k + 2]];
-        };
         const edges: number[] = [];
         for (const x of cols) {
           let top = 0;
@@ -539,13 +540,89 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
           visorFace[x] = zFront[Math.min(DH - 1, ledgeEnd[x]) * DW + x];
         }
         visorColumns = cols.length;
+        visorLedge = Math.round(cols.map((x) => ledgeEnd[x]).sort((p, q) => p - q)[cols.length >> 1]);
       }
     }
   }
   /** mesh-frame v of a front vertex, moved onto the cap when it lies on a protruding brim */
+  // Eyes: AI faces often have the eyes a bit higher or lower than the picture (other face proportions).
+  // Find the picture's eyes (two dark irises above the nose) and the mesh's eyes (the bulge just above the
+  // lower-lid crease, below the same spot), then slide the picture between brim/forehead and nose so the
+  // eyes land on the mesh eyes. Nose and mouth stay where they are. Only used when both sides agree.
+  let eyeShift = 0, eyeRow = -1, faceTop = -1, noseRow = -1;
+  {
+    const c = DW >> 1;
+    let top = 0;
+    while (top < DH && zFront[top * DW + c] === -Infinity) top++;
+    const start = visorLedge >= 0 ? visorLedge + Math.round(DH * 0.015) : top + Math.round(DH * 0.05);
+    let nz = -Infinity, nx = c, ny = -1;
+    for (let y = start; y < Math.min(DH, start + Math.round(DH * 0.3)); y++)
+      for (let x = c - Math.round(DW * 0.1); x <= c + Math.round(DW * 0.1); x++)
+        if (zFront[y * DW + x] > nz) { nz = zFront[y * DW + x]; ny = y; nx = x; }
+    const lumAt = (x: number, y: number) => { const q = rgb(x, y); return q ? 0.299 * q[0] + 0.587 * q[1] + 0.114 * q[2] : -1; };
+    if (ny > start + DH * 0.03) {
+      const skinL: number[] = [];
+      for (let y = ny - Math.round(DH * 0.02); y < ny; y++) for (let x = nx - Math.round(DW * 0.05); x <= nx + Math.round(DW * 0.05); x++) { const l = lumAt(x, y); if (l >= 0) skinL.push(l); }
+      skinL.sort((p, q) => p - q);
+      const skin = skinL[skinL.length >> 1] ?? 0;
+      const y0 = Math.max(start - Math.round(DH * 0.03), ny - Math.round(DH * 0.12)), y1 = ny - Math.round(DH * 0.015);
+      const eyes: { y: number; x: number }[] = [];
+      for (const side of [-1, 1]) {
+        const xa = side < 0 ? nx - Math.round(DW * 0.14) : nx + Math.round(DW * 0.02), xb = side < 0 ? nx - Math.round(DW * 0.02) : nx + Math.round(DW * 0.14);
+        // lowest band of dark rows above the nose = the eye (eyebrows/hair are higher)
+        let bandEnd = -1, bandStart = -1;
+        for (let y = y1; y >= y0; y--) {
+          let n = 0;
+          for (let x = xa; x <= xb; x++) { const l = lumAt(x, y); if (l >= 0 && l < skin * 0.45) n++; }
+          const on = n > Math.max(2, DW * 0.008);
+          if (on && bandEnd < 0) bandEnd = y;
+          if (!on && bandEnd >= 0) { bandStart = y + 1; break; }
+        }
+        if (bandEnd < 0 || bandStart < 0) break;
+        let sy = 0, sx = 0, n = 0;
+        for (let y = bandStart; y <= bandEnd; y++) for (let x = xa; x <= xb; x++) { const l = lumAt(x, y); if (l >= 0 && l < skin * 0.45) { sy += y; sx += x; n++; } }
+        eyes.push({ y: sy / n, x: sx / n });
+      }
+      if (eyes.length === 2 && Math.abs(eyes[0].y - eyes[1].y) < DH * 0.02) {
+        // mesh eye per side: strongest crease (vertical concavity) near the picture eye, then the bulge above it
+        const zs = (x: number, y: number) => { let a = 0, k = 0; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const z = zFront[(y + dy) * DW + x + dx]; if (z > -Infinity) { a += z; k++; } } return k ? a / k : 0; };
+        const d2 = (x0: number, x1: number, y: number) => { let a = 0; for (let x = x0; x <= x1; x++) a += zs(x, y + 2) + zs(x, y - 2) - 2 * zs(x, y); return a / (x1 - x0 + 1); };
+        const meshEyes: number[] = [];
+        for (const e of eyes) {
+          const x0 = Math.round(e.x - DW * 0.03), x1 = Math.round(e.x + DW * 0.03);
+          const a = Math.max(Math.round(e.y - DH * 0.04), start + Math.round(DH * 0.005)), b = Math.min(Math.round(e.y + DH * 0.06), ny - 2);
+          let best = -Infinity, crease = -1;
+          for (let y = a; y < b; y++) { const v = d2(x0, x1, y); if (v > best) { best = v; crease = y; } }
+          if (crease < 0) break;
+          let low = Infinity, bulge = -1;
+          for (let y = Math.max(a, crease - Math.round(DH * 0.03)); y < crease; y++) { const v = d2(x0, x1, y); if (v < low) { low = v; bulge = y; } }
+          if (bulge < 0) break;
+          meshEyes.push(bulge);
+        }
+        if (meshEyes.length === 2 && Math.abs(meshEyes[0] - meshEyes[1]) < DH * 0.015) {
+          const pe = (eyes[0].y + eyes[1].y) / 2, me = (meshEyes[0] + meshEyes[1]) / 2;
+          const top0 = visorLedge >= 0 ? visorLedge : start - Math.round(DH * 0.03);
+          // the mesh eye must sit clearly below the brim/forehead (not a closed eye hidden in the brim's shadow)
+          if (Math.abs(pe - me) > DH * 0.004 && Math.abs(pe - me) < DH * 0.04 && me - top0 > DH * 0.03 && me < ny) {
+            eyeShift = pe - me; eyeRow = me; faceTop = top0; noseRow = ny + Math.round((ny - me) * 0.6);
+          }
+        }
+      }
+    }
+  }
+  /** mesh row → picture row offset (rows) for the eye alignment: full at the eyes, fading to 0 at the brim/forehead and the nose */
+  // The whole strip from the brim down to just below the eyes moves as one piece (eyes keep their shape);
+  // below that it fades out towards the mouth.
+  const eyeOffset = (y: number) => {
+    if (!eyeShift || y <= faceTop - 2 || y >= noseRow) return 0;
+    const full = eyeRow + DH * 0.012;
+    return y <= full ? eyeShift : eyeShift * (noseRow - y) / Math.max(1, noseRow - full);
+  };
+
   const visorV = (p: THREE.Vector3, v: number) => {
-    if (!visorColumns) return v;
     const [x, y] = toD(p), xi = Math.min(DW - 1, Math.max(0, Math.floor(x))), yi = Math.floor(y);
+    if (eyeShift) v -= eyeOffset(y) / DH;
+    if (!visorColumns) return v;
     const z0 = visor[xi * 4];
     if (z0 < 0 || yi < z0 || yi > visor[xi * 4 + 1]) return v;
     // below the brim edge, the face behind the brim keeps its colours
@@ -626,5 +703,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0 };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0, eyesAligned: eyeShift !== 0 };
 }
