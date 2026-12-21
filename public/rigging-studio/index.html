@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rigging Studio · VNXY 3D STUDIO</title>
+<!--
+  Rigging Studio: atur bentuk tubuh (titik sendi + sambungan) dan uji gerakan karakter dari My Characters,
+  dengan mesin 3D yang SAMA dengan Panel Gift & aplikasi Your Friends (../gift-admin/lib).
+  Hasil disimpan di browser ini (IndexedDB 'vnxy-3d-studio' → 'rig:<id>') dan otomatis dipakai Panel Gift.
+  Kode editor & pratinjau di bawah disalin dari gift-admin/index.html (bagian "Bentuk tubuh" s/d pratinjau).
+-->
+<style>
+:root{--bg:#060A1A;--card:#0D1530;--line:#1E3A6E;--text:#E8F1FF;--muted:#7F93B8;--acc:#00E5FF;--on:#00222A;--ok:#39FF88;--warn:#FFC83D;--bad:#FF6B8A;--pur:#B266FF}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px}
+a{color:var(--acc)}
+.wrap{max-width:560px;margin:0 auto;padding:12px 12px 60px}
+.top{display:flex;align-items:center;gap:8px;padding:6px 2px 10px}
+.top b{font-size:16px;flex:1}
+.pill{font-size:11px;border-radius:8px;padding:2px 8px;background:#2B1752;color:#d9b8ff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin:10px 0}
+.btn{border:0;border-radius:12px;padding:11px 14px;font-weight:800;background:var(--acc);color:var(--on);cursor:pointer;font-size:14px}
+.btn:disabled{opacity:.5}
+.btn2{border:1px solid #3E5A9E;border-radius:11px;padding:8px 12px;background:#13204A;color:var(--text);cursor:pointer;font-size:13px}
+.btn2.bad{border-color:#7a2a3e;color:var(--bad)}
+.full{width:100%}
+input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;font-size:14px;font-family:inherit;margin-top:4px}
+label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
+.hint{font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45}
+.tabs{display:flex;gap:6px;margin:4px 0}
+.tabs button{flex:1;border:0;border-radius:11px;padding:9px 0;background:var(--card);color:var(--muted);font-size:13px;cursor:pointer}
+.tabs button.on{background:var(--acc);color:var(--on);font-weight:800}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+.row:last-child{border:0}
+.thumb{width:54px;height:54px;border-radius:12px;background:#13204A;object-fit:contain;flex:none}
+.grow{flex:1;min-width:0}
+.small{font-size:11.5px;color:var(--muted)}
+.msg{min-height:20px;font-size:13px;margin-top:8px}
+.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+#stage,#fxStage{height:330px;border-radius:14px;overflow:hidden;background:#0D1530;position:relative;touch-action:none}
+#stage .st,#fxStage .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:20px;pointer-events:none}
+.fxrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fxrow button{border:1px solid #3E5A9E;background:#13204A;color:var(--text);border-radius:16px;padding:6px 10px;font-size:12px;cursor:pointer}
+.chk{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chk label{margin:0;display:flex;align-items:center;gap:5px;background:#13204A;border-radius:10px;padding:6px 9px;color:var(--text);font-size:12.5px}
+.chk input{width:auto;margin:0}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:3px;margin-top:6px}
+.seg button{flex:1;border:0;background:transparent;color:var(--muted);padding:8px 4px;border-radius:9px;font-size:12.5px;cursor:pointer}
+.seg button.on{background:#1E3A6E;color:var(--text);font-weight:700}
+.sl{display:grid;grid-template-columns:120px 1fr 96px;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
+.sl input{margin:0;padding:0}
+.tpls{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+.tpls button{border:1px solid var(--line);background:#13204A;color:var(--text);border-radius:12px;padding:8px 4px;font-size:12px;cursor:pointer;line-height:1.3}
+.tpls button span{display:block;font-size:20px}.tpls button.on{border-color:var(--acc);background:#0E2E4A;box-shadow:0 0 0 1px var(--acc) inset}
+#jed{position:relative;height:340px;border-radius:14px;overflow:hidden;background:#0A1030;margin-top:8px;touch-action:none}
+#jcv{width:100%;height:100%;display:block}
+#jed .st{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;pointer-events:none}
+.jm{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#fff;border:3px solid #00222A;box-shadow:0 0 0 2px #00E5FF;cursor:grab;touch-action:none;z-index:2}
+.jm.drag{background:#00E5FF}
+.jm.opt{width:18px;height:18px;margin:-9px 0 0 -9px;background:#FFC83D;border-color:#3A3018}
+.jm b{position:absolute;left:24px;top:0;white-space:nowrap;font-size:11px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-weight:600;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:11.5px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin:-2px 104px 4px 128px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chips button{border:1px solid #3E5A9E;background:#13204A;color:var(--text);border-radius:14px;padding:6px 10px;font-size:12px;cursor:pointer}
+.chips button.on{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+.hide{display:none!important}
+.lock{text-align:center;padding:26px 12px}
+.lock .big{font-size:44px}
+:root{--bg:#070b16;--card:#0e1828;--line:#1c3047;--text:#e8f1ff;--muted:#9fb2c8;--acc:#20d8ae;--on:#04231d}
+body{background:radial-gradient(ellipse at 75% 0%,#10233b 0,transparent 38%),#070b16;font-family:Manrope,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1180px}
+.top b{font-size:20px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;align-items:start}
+.step{font-size:11px;letter-spacing:1.4px;color:#63d9bd;font-family:ui-monospace,Menlo,monospace}
+.card h2{font-size:16px;margin:6px 0 4px}
+#jed{height:460px}
+#stage{height:420px}
+.back{color:var(--muted);text-decoration:none;font-size:13px}
+.ok-box{background:#0f2a2c;border:1px solid #1d4a48;border-radius:10px;padding:10px;color:#c9eee2;font-size:13px;margin-top:8px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btnrow .btn,.btnrow .btn2{min-height:44px}
+@media(max-width:560px){.ticks{margin:-2px 4px 4px 4px}.sl{grid-template-columns:96px 1fr 84px}#jed{height:380px}#stage{height:330px}}
+</style>
+</head>
+<body>
+<div class="wrap" id="t-add">
+  <div class="top"><a class="back" href="/" target="_top">← VNXY 3D STUDIO</a><b>Rigging Studio</b><span class="pill">mesin = Panel Gift</span></div>
+
+  <div class="card">
+    <div class="step">1 · KARAKTER</div>
+    <select id="mine" aria-label="Pilih karakter dari My Characters"></select>
+    <div class="hint" id="mineHint"></div>
+    <input id="cname" type="hidden">
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <div class="step">2 · BENTUK TUBUH & SAMBUNGAN</div>
+      <div class="tpls" id="tpls"></div>
+      <div class="hint" id="engHint"></div>
+      <div id="jointBox" class="hide">
+        <div class="seg" id="viewSeg" style="margin-top:8px"><button data-v="front">Tampak depan</button><button data-v="side">Tampak samping</button></div>
+        <div class="hint">Geser tiap titik ke sambungan karakter (tempat bagian itu berputar). Warna = bagian yang ikut bergerak. Titik <b style="color:#FFC83D">kuning</b> (lutut, ujung ekor) otomatis; geser kalau posisinya kurang pas.</div>
+        <div id="jed"><canvas id="jcv"></canvas><div id="jmk"></div><div class="st" id="jMsg">Pilih karakter dulu</div></div>
+        <div class="legend" id="jleg"></div>
+        <div id="ekorOpts" class="hide">
+          <div class="sl">Lebar badan<input type="range" min="0.08" max="0.45" step="0.005" id="bodyW"><span></span></div>
+          <div class="sl">Kedalaman ekor<input type="range" min="0" max="0.7" step="0.01" id="tailDepth"><span></span></div>
+          <div class="hint">Lebar badan: di luar batas ini dianggap ekor/sayap. Kedalaman: bagian di belakang badan dianggap ekor.</div>
+        </div>
+        <div id="flexBox" style="margin-top:10px">
+          <b style="font-size:13px">Sambungan</b>
+          <div class="chips" id="flexRec"></div>
+          <div class="sl">Kelenturan<input type="range" min="0.004" max="0.05" step="0.001" id="blend"><span></span></div>
+          <div class="ticks"><span>◀ Tajam</span><span>Sedang</span><span>Lentur ▶</span></div>
+          <div id="capRow">
+            <div class="sl">Tebal lengan<input type="range" min="0.02" max="0.15" step="0.005" id="cap"><span></span></div>
+            <div class="ticks"><span>◀ Tipis</span><span>Sedang</span><span>Tebal ▶</span></div>
+          </div>
+          <div class="hint" id="flexHint"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="step">3 · UJI GERAK (geser untuk memutar)</div>
+      <div id="stage"><div class="st" id="stMsg">Pilih karakter dulu</div></div>
+      <div class="fxrow" id="fxPlay"></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="btn2" id="flip">↻ Putar 180° (kalau model membelakangi)</button></div>
+      <label>Gerakan yang dipakai di aplikasi</label>
+      <div class="chk" id="fxPick"></div>
+      <div class="hint">Coba tiap gerakan, terutama yang mengangkat tangan (Melambai, Sorak, Menari). Kalau ada bagian yang tertarik, geser titik sendi atau ubah Sambungan, lalu coba lagi.</div>
+
+      <div class="step" style="margin-top:16px">4 · SIMPAN</div>
+      <div class="btnrow">
+        <button class="btn" id="saveRig">Simpan rig</button>
+        <button class="btn2" id="toGift">🎁 Jadikan gift →</button>
+      </div>
+      <div class="msg" id="rmsg"></div>
+    </div>
+  </div>
+</div>
+
+<script src="../gift-admin/lib/three.min.js"></script>
+<script src="../gift-admin/lib/OrbitControls.js"></script>
+<script src="../gift-admin/lib/GLTFLoader.js"></script>
+<script src="../gift-admin/lib/parted.js?v=3.2.3"></script>
+<script src="../gift-admin/lib/rig.js?v=3.2.3"></script>
+<script src="../gift-admin/lib/fxr.js?v=3.2.3"></script>
+<script src="../gift-admin/lib/yf3d.js?v=3.2.3"></script>
+<script>
+(function () {
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+var FX_WHOLE = ['Wave', 'Dance', 'Love', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Star', 'Angry', 'Jump', 'Walk', 'Run', 'Sleep', 'Sound'];
+var FX_BLOB = ['Bounce', 'Jelly', 'Float', 'Roll', 'Nod', 'Shake', 'Peek', 'Flip', 'Shy', 'Spin', 'Love', 'Kiss', 'Laugh', 'Star', 'Angry', 'Dance', 'Sleep', 'Sound'];
+var FX_PARTED = ['Wave', 'Nod', 'Dance', 'Robo', 'Cheer', 'Spin', 'Kiss', 'Laugh', 'Think', 'Bow', 'Clap', 'Salute', 'Love', 'Star', 'Fly', 'Shock', 'Sad', 'Angry', 'Sleep', 'Jump', 'Walk'];
+var LBL = YF3D.LABELS;
+LBL.Sound = 'Bersuara (lompat kecil)';
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+
+// ---------- Bentuk tubuh (templat) ----------
+var TPLS = {
+  figur: { icon: '🧍', name: 'Manusia/figur', engine: 'parted', view: 'front',
+    hint: 'Untuk karakter berdiri tegak: chibi, robot, boneka. Kepala, 2 lengan, dan 2 kaki digerakkan.',
+    joints: { neck: [0.5, 0.33], shL: [0.28, 0.36], shR: [0.72, 0.36], handL: [0.28, 0.62], handR: [0.72, 0.62], hip: [0.5, 0.62] },
+    labels: { neck: 'leher', shL: 'bahu kiri', shR: 'bahu kanan', handL: 'ujung tangan kiri', handR: 'ujung tangan kanan', hip: 'pinggul' },
+    legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#ffc83d', 'lengan kiri'], ['#39d98a', 'lengan kanan'], ['#b266ff', 'kaki']] },
+  kaki4: { icon: '🐕', name: 'Hewan berkaki 4', engine: 'rig',
+    hint: 'Kucing, anjing, kuda, rubah biasa. Paling pas diatur dari tampak samping.',
+    labels: { neck: 'leher', front: 'bahu depan', back: 'pinggul belakang', tail: 'pangkal ekor', kneeF: 'lutut depan', kneeB: 'lutut belakang', tailTip: 'ujung ekor' },
+    legend: [['#ff5c8a', 'kepala'], ['#4da3ff', 'badan'], ['#b266ff', 'kaki depan'], ['#5b3fa8', 'kaki depan (sisi jauh)'], ['#ff8a3d', 'kaki belakang'], ['#a8541e', 'kaki belakang (sisi jauh)'], ['#00e5ff', 'ekor']] },
+  ekor: { icon: '🦊', name: 'Berekor/bersayap', engine: 'rig',
+    hint: 'Rubah roh, burung, naga. Ekor atau sayap bergerak sebagai kipas; telinga bisa berkedut.',
+    labels: { neck: 'leher', tail: 'pangkal ekor/sayap', earL: 'telinga kiri', earR: 'telinga kanan', tailTip: 'ujung ekor/sayap' },
+    legend: [['#ff5c8a', 'kepala'], ['#ffd6f0', 'telinga'], ['#4da3ff', 'badan'], ['#00e5ff', 'ekor/sayap']] },
+  blob: { icon: '🟢', name: 'Tanpa lengan/kaki', engine: 'whole',
+    hint: 'Bola, slime, hantu, buah, benda. Seluruh badan memantul, bergoyang seperti jeli, melayang, berguling. Tidak perlu titik sendi.' },
+  ikan: { icon: '🐟', name: 'Ikan/ular', engine: 'rig',
+    hint: 'Ikan, ular, belut. Badan meliuk dari kepala ke ekor. Atur dari tampak samping.',
+    labels: { mid: 'badan tengah', tail: 'pangkal ekor', tailTip: 'ujung ekor' },
+    legend: [['#4da3ff', 'depan'], ['#7cf0c8', 'tengah'], ['#00e5ff', 'ekor']] },
+  benda: { icon: '🌻', name: 'Benda/tanaman', engine: 'rig',
+    hint: 'Bunga, mainan, lampu, pot. Batang bergoyang, bagian atas berputar atau mekar.',
+    labels: { stem: 'dasar batang', top: 'pangkal bagian atas' },
+    legend: [['#4da3ff', 'dasar'], ['#7cf0c8', 'batang'], ['#ff9ed2', 'bagian atas']] }
+};
+Object.keys(TPLS).forEach(function (k) { var R = window.YFRig.TEMPLATES[k]; if (R) { TPLS[k].joints = R.joints; TPLS[k].view = R.view; } });
+var FX_BLOB_ALL = FX_BLOB.concat(FX_WHOLE.filter(function (k) { return FX_BLOB.indexOf(k) < 0; }));
+function fxFor(t) { return t === 'figur' ? FX_PARTED : t === 'blob' ? FX_BLOB_ALL : window.YFRig.MOVES[t]; }
+function copyJ(j) { var o = {}; Object.keys(j).forEach(function (k) { o[k] = [j[k][0], j[k][1]]; }); return o; }
+(function () {
+  Object.keys(TPLS).forEach(function (k) {
+    var b = document.createElement('button'); b.dataset.t = k; b.innerHTML = '<span>' + TPLS[k].icon + '</span>' + TPLS[k].name;
+    b.onclick = function () { setTpl(k); rebuild(); loadEditor(); }; $('tpls').appendChild(b);
+  });
+})();
+function setTpl(t, keepFx) {
+  if (F.tpl !== t && !keepFx) F.blend = null;
+  F.tpl = t; var T = TPLS[t];
+  $('tpls').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); });
+  $('engHint').textContent = T.hint;
+  if (!F.joints[t]) F.joints[t] = copyJ(T.joints);
+  if (!F.views[t]) F.views[t] = T.view || 'front';
+  $('jointBox').classList.toggle('hide', t === 'blob');
+  $('viewSeg').classList.toggle('hide', T.engine !== 'rig');
+  $('viewSeg').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === F.views[t]); });
+  $('ekorOpts').classList.toggle('hide', t !== 'ekor');
+  $('jleg').innerHTML = (T.legend || []).map(function (l) { return '<span><i style="background:' + l[0] + '"></i>' + l[1] + '</span>'; }).join('');
+  var all = fxFor(t);
+  if (!keepFx) F.fx = all.slice();
+  F.fx = F.fx.filter(function (k) { return all.indexOf(k) >= 0; });
+  $('fxPick').innerHTML = '';
+  all.forEach(function (k) {
+    var l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = F.fx.indexOf(k) >= 0;
+    c.onchange = function () { F.fx = all.filter(function (x) { return x === k ? c.checked : F.fx.indexOf(x) >= 0; }); fxButtons(); };
+    l.appendChild(c); l.appendChild(document.createTextNode(LBL[k] || k)); $('fxPick').appendChild(l);
+  });
+  $('bodyW').value = F.bodyW; $('bodyW').nextElementSibling.textContent = (+F.bodyW).toFixed(2);
+  if (F.blend == null) F.blend = t === 'figur' ? 0.02 : 0.035;
+  renderFlex();
+  $('tailDepth').value = F.tailDepth; $('tailDepth').nextElementSibling.textContent = (+F.tailDepth).toFixed(2);
+}
+$('viewSeg').querySelectorAll('button').forEach(function (b) { b.onclick = function () { F.views[F.tpl] = b.dataset.v; setTpl(F.tpl, true); loadEditor(); rebuild(); }; });
+['bodyW', 'tailDepth'].forEach(function (id) {
+  $(id).oninput = function () { F[id] = +this.value; this.nextElementSibling.textContent = (+this.value).toFixed(2); scheduleEditor(); rebuild(); };
+});
+// ---------- Sambungan: kelenturan & tebal lengan + rekomendasi ----------
+var FLEX_REC = {
+  figur: [
+    { k: 'kawat', label: '🪡 Lengan kawat/ranting/robot', blend: 0.008, cap: 0.035, hint: 'Tajam + tipis: lengan bergerak sendiri tanpa menarik badan.' },
+    { k: 'boneka', label: '🧸 Chibi/boneka', blend: 0.02, cap: 0.06, hint: 'Sedang: cocok untuk karakter berlengan normal.' },
+    { k: 'gemuk', label: '🐻 Gemuk/berbulu/baju longgar', blend: 0.035, cap: 0.09, hint: 'Lentur + tebal: kulit dan baju melengkung halus.' }],
+  rig: [
+    { k: 'tajam', label: '🦴 Kaki/ekor kurus', blend: 0.012, hint: 'Tajam: kaki atau ekor ramping tidak menarik badan.' },
+    { k: 'sedang', label: '🐾 Biasa', blend: 0.025, hint: 'Sedang: kebanyakan hewan.' },
+    { k: 'lentur', label: '🦊 Berbulu tebal', blend: 0.035, hint: 'Lentur: bulu tebal dan ekor mengembang melengkung halus.' }]
+};
+function flexWord(b) { return b < 0.013 ? 'tajam' : b < 0.028 ? 'sedang' : 'lentur'; }
+function capWord(c) { return c < 0.045 ? 'tipis' : c < 0.08 ? 'sedang' : 'tebal'; }
+function renderFlex() {
+  var fig = F.tpl === 'figur', recs = fig ? FLEX_REC.figur : FLEX_REC.rig;
+  $('flexBox').classList.toggle('hide', F.tpl === 'blob');
+  $('capRow').classList.toggle('hide', !fig);
+  $('blend').value = F.blend; $('blend').nextElementSibling.textContent = (+F.blend).toFixed(3) + ' · ' + flexWord(F.blend);
+  $('cap').value = F.cap; $('cap').nextElementSibling.textContent = (+F.cap).toFixed(3) + ' · ' + capWord(F.cap);
+  var cur = null; recs.forEach(function (r) { if (Math.abs(r.blend - F.blend) < 0.0005 && (!fig || Math.abs(r.cap - F.cap) < 0.0005)) cur = r; });
+  $('flexRec').innerHTML = '';
+  recs.forEach(function (r) {
+    var b = document.createElement('button'); b.textContent = r.label + (r === cur ? ' ✓' : ''); b.classList.toggle('on', r === cur);
+    b.onclick = function () { F.blend = r.blend; if (fig) F.cap = r.cap; renderFlex(); scheduleEditor(); rebuild(); };
+    $('flexRec').appendChild(b);
+  });
+  $('flexHint').innerHTML = cur ? '⭐ Rekomendasi <b>' + esc(cur.label.replace(/^\S+\s/, '')) + '</b>: ' + esc(cur.hint)
+    : 'Pilih rekomendasi di atas, atau atur sendiri. ' + (fig ? 'Lengan kawat/ranting → <b>tajam & tipis</b>.' : 'Kaki/ekor kurus → <b>tajam</b>.');
+}
+$('blend').oninput = function () { F.blend = +this.value; renderFlex(); scheduleEditor(); rebuild(); };
+$('cap').oninput = function () { F.cap = +this.value; renderFlex(); scheduleEditor(); rebuild(); };
+
+// Manusia/figur: titik sendi -> preset potongan parted.js
+function figPreset() {
+  var J = F.joints.figur || copyJ(TPLS.figur.joints);
+  var top = Math.min(J.shL[1], J.shR[1]), hip = J.hip[1];
+  return { headBottom: J.neck[1], legTop: hip,
+    arm: { top: top, mid: hip, bot: Math.max(hip, J.handL[1], J.handR[1]), l1: J.shL[0], r1: J.shR[0], l2: Math.min(J.shL[0], J.handL[0]), r2: Math.max(J.shR[0], J.handR[0]), cap: F.cap,
+      sl: J.shL.slice(), hl: J.handL.slice(), sr: J.shR.slice(), hr: J.handR.slice() },
+    blend: F.blend };
+}
+function presetToJoints(p) {
+  var A = p.arm || {};
+  return { neck: [0.5, p.headBottom || 0.33], shL: [A.l1 || 0.28, A.top || 0.36], shR: [A.r1 || 0.72, A.top || 0.36],
+           handL: [A.l2 || A.l1 || 0.28, A.bot || p.legTop || 0.62], handR: [A.r2 || A.r1 || 0.72, A.bot || p.legTop || 0.62], hip: [0.5, p.legTop || 0.62] };
+}
+function rigCfg() { return { template: F.tpl, view: F.views[F.tpl], joints: copyJ(F.joints[F.tpl]), bodyW: F.bodyW, tailDepth: F.tailDepth, blend: F.blend }; }
+// info karakter untuk mesin 3D (pratinjau, gambar kecil, dan yang disimpan ke server)
+function infoFor(name) {
+  var info = { name: name || 'Pratinjau', url: F.modelUrl, yaw: F.yaw, soft: true, fx: ['Idle'].concat(F.fx), sound: '' };
+  if (F.texUrl) info.tex = F.texUrl;
+  var e = TPLS[F.tpl].engine;
+  if (e === 'parted') { info.builtin = 'parted'; info.preset = figPreset(); }
+  if (e === 'rig') { info.builtin = 'rig'; info.rig = rigCfg(); }
+  return info;
+}
+
+// ---------- Editor titik sendi (tampak depan/samping, kamera ortografis) ----------
+var ED = { gltf: null, url: null, tex: null, renderer: null, scene: null, cam: null, obj: null, box: null, t: null };
+function scheduleEditor() { clearTimeout(ED.t); ED.t = setTimeout(drawEditor, 200); }
+function loadEditor() {
+  if (!F.modelUrl || F.tpl === 'blob' || $('t-add').classList.contains('hide')) return;
+  var msg = $('jMsg');
+  if (ED.url === F.modelUrl && ED.gltf) { drawEditor(); return; }
+  msg.textContent = 'Memuat model…'; msg.classList.remove('hide');
+  var url = F.modelUrl;
+  var go = function (tex) {
+    new THREE.GLTFLoader().load(url, function (g) {
+      if (url !== F.modelUrl) return;
+      ED.gltf = g; ED.url = url; ED.tex = tex; drawEditor();
+    }, undefined, function () { msg.textContent = 'Model gagal dimuat.'; });
+  };
+  if (F.texUrl) new THREE.TextureLoader().load(F.texUrl, function (t) { t.flipY = false; go(t); }, undefined, function () { go(null); }); else go(null);
+}
+function drawEditor() {
+  if (!ED.gltf || F.tpl === 'blob') return;
+  var box = $('jed'), cv = $('jcv'), W = box.clientWidth, H = box.clientHeight;
+  if (!ED.renderer) {
+    ED.renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+    ED.scene = new THREE.Scene(); ED.scene.background = new THREE.Color(0x0A1030);
+    ED.scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
+    var d = new THREE.DirectionalLight(0xffffff, 0.5); d.position.set(2, 3, 4); ED.scene.add(d);
+    var d2 = new THREE.DirectionalLight(0xffffff, 0.4); d2.position.set(4, 2, -2); ED.scene.add(d2);
+  }
+  ED.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); ED.renderer.setSize(W, H, false);
+  if (ED.obj) { ED.scene.remove(ED.obj); }
+  var T = TPLS[F.tpl], side = T.engine === 'rig' && F.views[F.tpl] === 'side', sc = ED.gltf.scene;
+  sc.updateMatrixWorld(true);
+  var bb = new THREE.Box3().setFromObject(sc);
+  try {
+    ED.auto = {};
+    if (T.engine === 'parted') { window.YFParted.debugColors = true; ED.obj = window.YFParted.build(sc, ED.tex, figPreset()).group; window.YFParted.debugColors = false; }
+    else { window.YFRig.debugColors = true; var r = window.YFRig.build(sc, ED.tex, rigCfg()); r.update(0, 0, 'Freeze', 0); ED.obj = r.group; ED.auto = r.autoJoints || {}; window.YFRig.debugColors = false; }
+  } catch (e) { $('jMsg').textContent = 'Gagal memotong model: ' + e.message; return; }
+  ED.scene.add(ED.obj);
+  // kamera ortografis pas dengan model; sumbu horizontal = x (depan) atau -z (samping)
+  var uMin = side ? -bb.max.z : bb.min.x, uW = side ? bb.max.z - bb.min.z : bb.max.x - bb.min.x, Hd = bb.max.y - bb.min.y;
+  var pad = Math.max(uW, Hd) * 0.08, vw = uW + pad * 2, vh = Hd + pad * 2;
+  if (vw / vh < W / H) vw = vh * W / H; else vh = vw * H / W;
+  var cu = uMin + uW / 2, cy = bb.min.y + Hd / 2;
+  ED.cam = new THREE.OrthographicCamera(-vw / 2, vw / 2, vh / 2, -vh / 2, 0.01, 1000);
+  if (side) { ED.cam.position.set(bb.max.x + 50, cy, -cu); ED.cam.lookAt(bb.min.x, cy, -cu); }
+  else { ED.cam.position.set(cu, cy, bb.max.z + 50); ED.cam.lookAt(cu, cy, bb.min.z); }
+  ED.box = { uMin: uMin, uW: uW, top: bb.max.y, Hd: Hd, cu: cu, cy: cy, vw: vw, vh: vh, W: W, H: H };
+  ED.renderer.render(ED.scene, ED.cam);
+  $('jMsg').classList.add('hide');
+  placeMarkers();
+}
+function toScreen(u, v) { var b = ED.box; return [(b.uMin + u * b.uW - (b.cu - b.vw / 2)) / b.vw * b.W, ((b.cy + b.vh / 2) - (b.top - v * b.Hd)) / b.vh * b.H]; }
+function fromScreen(x, y) { var b = ED.box; return [((b.cu - b.vw / 2) + x / b.W * b.vw - b.uMin) / b.uW, (b.top - ((b.cy + b.vh / 2) - y / b.H * b.vh)) / b.Hd]; }
+function placeMarkers() {
+  var mk = $('jmk'), J = F.joints[F.tpl], L = TPLS[F.tpl].labels || {};
+  if (!ED.box || !J) { mk.innerHTML = ''; return; }
+  // titik utama + titik tambahan (lutut, ujung ekor) yang posisinya otomatis sampai digeser
+  var keys = Object.keys(J).concat(Object.keys(ED.auto || {}).filter(function (k) { return !J[k] && L[k]; }));
+  var sig = F.tpl + (F.views[F.tpl] || '') + keys.length;
+  if (mk.dataset.tpl !== sig) {
+    mk.innerHTML = ''; mk.dataset.tpl = sig;
+    keys.forEach(function (n) {
+      var d = document.createElement('div'); d.className = 'jm'; d.dataset.n = n; d.innerHTML = '<b>' + (L[n] || n) + '</b>';
+      if (!J[n]) d.classList.add('opt');
+      d.addEventListener('pointerdown', function (e) { e.preventDefault(); d.setPointerCapture(e.pointerId); d.classList.add('drag'); d.dataset.drag = '1'; });
+      d.addEventListener('pointermove', function (e) {
+        if (!d.dataset.drag) return;
+        var r = $('jed').getBoundingClientRect(), q = fromScreen(e.clientX - r.left, e.clientY - r.top);
+        F.joints[F.tpl][n] = [Math.max(-0.1, Math.min(1.1, q[0])), Math.max(-0.1, Math.min(1.1, q[1]))]; placeMarkers();
+      });
+      var end = function () { if (!d.dataset.drag) return; delete d.dataset.drag; d.classList.remove('drag'); scheduleEditor(); rebuild(); };
+      d.addEventListener('pointerup', end); d.addEventListener('pointercancel', end);
+      mk.appendChild(d);
+    });
+  }
+  mk.querySelectorAll('.jm').forEach(function (d) { var p = J[d.dataset.n] || (ED.auto || {})[d.dataset.n]; if (!p) return; var xy = toScreen(p[0], p[1]); d.style.left = xy[0] + 'px'; d.style.top = xy[1] + 'px'; });
+}
+window.addEventListener('resize', scheduleEditor);
+$('flip').onclick = function () { F.yaw = F.yaw ? 0 : Math.PI; rebuild(); };
+
+// Pratinjau memakai mesin yang sama persis dengan aplikasi (yf3d.js + parted.js)
+var rebuildT = null, prevApi = null;
+// Tombol coba gerakan = gerakan yang dicentang (sama seperti yang muncul di aplikasi)
+function fxButtons() {
+  var fp = $('fxPlay'); fp.innerHTML = '';
+  if (!prevApi) return;
+  ['Idle'].concat(F.fx).forEach(function (k) {
+    var b = document.createElement('button'); b.textContent = LBL[k] || k;
+    b.onclick = function () { prevApi.play(k); var bs = fp.querySelectorAll('button'); for (var i = 0; i < bs.length; i++) bs[i].style.background = bs[i] === b ? '#1E3A6E' : ''; };
+    fp.appendChild(b);
+  });
+}
+function rebuild() {
+  clearTimeout(rebuildT);
+  rebuildT = setTimeout(function () {
+    if (yf) { yf.destroy(); yf = null; } prevApi = null; $('fxPlay').innerHTML = '';
+    var st = $('stMsg');
+    if (!F.modelUrl || $('t-add').classList.contains('hide')) { st.textContent = 'Pilih model dulu'; st.classList.remove('hide'); return; }
+    st.textContent = 'Memuat model…'; st.classList.remove('hide');
+    window.YFParted.debugColors = false; window.YFRig.debugColors = false;
+    YF3D.ANIMALS.g_prev = infoFor($('cname').value);
+    yf = YF3D.create({ el: $('stage'), animal: 'g_prev', orbit: true, background: 0x0D1530, margin: 1.2, preserve: true,
+      onError: function (m) { st.textContent = 'Model gagal dimuat: ' + m; st.classList.remove('hide'); },
+      onReady: function (api) {
+        st.classList.add('hide'); prevApi = api; fxButtons();
+      } });
+  }, 350);
+}
+
+
+// ================= Bagian khusus Rigging Studio =================
+function say(el, text, kind) { el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); }
+var F = {}, yf = null, modelObjUrl = null;
+function resetForm() {
+  F = { tpl: 'figur', joints: {}, views: {}, bodyW: 0.28, tailDepth: 0.3, yaw: 0, blend: null, cap: 0.06, fx: [], modelBlob: null, modelUrl: null, texUrl: null, id: null };
+  setTpl('figur');
+}
+// IndexedDB yang sama dengan VNXY 3D Studio & Panel Gift
+function idbReq(mode, fn) {
+  return new Promise(function (res) {
+    var rq = indexedDB.open('vnxy-3d-studio', 1);
+    rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains('images')) rq.result.createObjectStore('images'); };
+    rq.onerror = function () { res(null); };
+    rq.onsuccess = function () {
+      try { var r = fn(rq.result.transaction('images', mode).objectStore('images')); r.onsuccess = function () { res(r.result == null ? null : r.result); }; r.onerror = function () { res(null); }; }
+      catch (e) { res(null); }
+    };
+  });
+}
+function idbGet(key) { return idbReq('readonly', function (s) { return s.get(key); }); }
+function idbPut(key, val) { return idbReq('readwrite', function (s) { return s.put(val, key); }); }
+
+function rigData() {
+  var t = F.tpl, j = {}; j[t] = copyJ(F.joints[t] || TPLS[t].joints || {});
+  var v = {}; v[t] = F.views[t] || TPLS[t].view || 'front';
+  return { v: 1, tpl: t, engine: TPLS[t].engine, joints: j, views: v, bodyW: F.bodyW, tailDepth: F.tailDepth, blend: F.blend, cap: F.cap,
+           yaw: F.yaw, fx: F.fx.slice(), savedAt: new Date().toISOString() };
+}
+function applyRig(r) {
+  if (!r || !TPLS[r.tpl]) return false;
+  F.tpl = r.tpl;
+  Object.keys(r.joints || {}).forEach(function (k) { F.joints[k] = copyJ(r.joints[k]); });
+  Object.keys(r.views || {}).forEach(function (k) { F.views[k] = r.views[k]; });
+  ['bodyW', 'tailDepth', 'blend', 'cap', 'yaw'].forEach(function (k) { if (r[k] != null) F[k] = +r[k]; });
+  setTpl(F.tpl, true);
+  if (r.fx) { var all = fxFor(F.tpl); F.fx = r.fx.filter(function (k) { return all.indexOf(k) >= 0; }); setTpl(F.tpl, true); }
+  return true;
+}
+
+var MINE = [];
+function refreshMine(sel) {
+  try { MINE = JSON.parse(localStorage.getItem('vnxy-3d-studio-projects') || '[]').filter(function (p) { return p.hasModel; }); } catch (e) { MINE = []; }
+  var s = $('mine'); s.innerHTML = '<option value="">— pilih karakter dari My Characters —</option>';
+  MINE.forEach(function (p) { var o = document.createElement('option'); o.value = p.id; o.textContent = p.name + (p.hasTexture ? ' 🎨' : ''); s.appendChild(o); });
+  $('mineHint').textContent = MINE.length ? 'Yang bertanda 🎨 sudah diwarnai. Diambil langsung dari browser ini.'
+    : 'Belum ada model di My Characters pada browser ini. Buat dulu di Create 3D atau import GLB di 3D Viewer.';
+  if (sel && MINE.some(function (p) { return p.id === sel; })) { s.value = sel; pick(sel); }
+}
+function setModel(blob) {
+  if (modelObjUrl) URL.revokeObjectURL(modelObjUrl);
+  modelObjUrl = blob ? URL.createObjectURL(blob) : null;
+  F.modelBlob = blob; F.modelUrl = modelObjUrl;
+  rebuild(); ED.url = null; loadEditor();
+}
+function pick(id) {
+  var p = MINE.filter(function (x) { return x.id === id; })[0];
+  if (!p) return;
+  say($('rmsg'), 'Memuat karakter…');
+  (p.hasTexture ? idbGet('tex:' + p.id) : Promise.resolve(null)).then(function (b) { return b || idbGet('model:' + p.id); }).then(function (b) {
+    if (!b) { say($('rmsg'), 'Model tidak ditemukan di browser ini.', 'bad'); return; }
+    return idbGet('rig:' + p.id).then(function (saved) {
+      resetForm(); F.id = p.id; $('cname').value = (p.name || '').replace(/\.[a-z]+$/i, '').slice(0, 24);
+      var had = false;
+      if (saved) { try { had = applyRig(typeof saved === 'string' ? JSON.parse(saved) : saved); } catch (e) { had = false; } }
+      say($('rmsg'), had ? 'Rig tersimpan untuk karakter ini dimuat.' : 'Belum ada rig: titik sendi masih bawaan. Geser ke sambungan karakter.');
+      setModel(b instanceof Blob ? b : new Blob([b], { type: 'model/gltf-binary' }));
+    });
+  });
+}
+$('mine').onchange = function () {
+  var id = $('mine').value;
+  try { var u = new URL(location.href); if (id) u.searchParams.set('id', id); else u.searchParams.delete('id'); history.replaceState(null, '', u); } catch (e) {}
+  pick(id);
+};
+function save() {
+  if (!F.id || !F.modelUrl) { say($('rmsg'), 'Pilih karakter dulu.', 'bad'); return Promise.resolve(false); }
+  return idbPut('rig:' + F.id, JSON.stringify(rigData())).then(function () {
+    say($('rmsg'), '✓ Rig disimpan di browser ini. Panel Gift otomatis memakai bentuk tubuh, sambungan & gerakan ini saat karakter ini dipilih.', 'ok');
+    return true;
+  });
+}
+$('saveRig').onclick = function () { save(); };
+$('toGift').onclick = function () { save().then(function (ok) { if (ok) window.top.location.href = '/gift-admin/?rig=' + encodeURIComponent(F.id); }); };
+
+resetForm();
+refreshMine(new URLSearchParams(location.search).get('id'));
+// Di dalam VNXY 3D Studio (iframe): laporkan tinggi halaman supaya tidak ada scroll ganda
+if (window.parent !== window) {
+  document.querySelector('.top').classList.add('hide');
+  var lastH = 0, report = function () { var h = document.documentElement.scrollHeight; if (Math.abs(h - lastH) > 4) { lastH = h; window.parent.postMessage({ vnxyRigHeight: h }, location.origin); } };
+  try { new ResizeObserver(report).observe(document.body); } catch (e) { setInterval(report, 1000); }
+  report();
+}
+})();
+</script>
+</body>
+</html>

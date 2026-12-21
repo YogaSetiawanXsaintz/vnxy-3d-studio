@@ -1,0 +1,86 @@
+:root{--bg:#070b16;--card:#0e1828;--line:#1c3047;--text:#e8f1ff;--muted:#9fb2c8;--acc:#20d8ae;--on:#04231d}
+body{background:radial-gradient(ellipse at 75% 0%,#10233b 0,transparent 38%),#070b16;font-family:Manrope,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1180px}
+.top b{font-size:20px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;align-items:start}
+.step{font-size:11px;letter-spacing:1.4px;color:#63d9bd;font-family:ui-monospace,Menlo,monospace}
+.card h2{font-size:16px;margin:6px 0 4px}
+#jed{height:460px}
+#stage{height:420px}
+.back{color:var(--muted);text-decoration:none;font-size:13px}
+.ok-box{background:#0f2a2c;border:1px solid #1d4a48;border-radius:10px;padding:10px;color:#c9eee2;font-size:13px;margin-top:8px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btnrow .btn,.btnrow .btn2{min-height:44px}
+@media(max-width:560px){.ticks{margin:-2px 4px 4px 4px}.sl{grid-template-columns:96px 1fr 84px}#jed{height:380px}#stage{height:330px}}
+</style>
+</head>
+<body>
+<div class="wrap" id="t-add">
+  <div class="top"><a class="back" href="/" target="_top">← VNXY 3D STUDIO</a><b>Rigging Studio</b><span class="pill">mesin = Panel Gift</span></div>
+
+  <div class="card">
+    <div class="step">1 · KARAKTER</div>
+    <select id="mine" aria-label="Pilih karakter dari My Characters"></select>
+    <div class="hint" id="mineHint"></div>
+    <input id="cname" type="hidden">
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <div class="step">2 · BENTUK TUBUH & SAMBUNGAN</div>
+      <div class="tpls" id="tpls"></div>
+      <div class="hint" id="engHint"></div>
+      <div id="jointBox" class="hide">
+        <div class="seg" id="viewSeg" style="margin-top:8px"><button data-v="front">Tampak depan</button><button data-v="side">Tampak samping</button></div>
+        <div class="hint">Geser tiap titik ke sambungan karakter (tempat bagian itu berputar). Warna = bagian yang ikut bergerak. Titik <b style="color:#FFC83D">kuning</b> (lutut, ujung ekor) otomatis; geser kalau posisinya kurang pas.</div>
+        <div id="jed"><canvas id="jcv"></canvas><div id="jmk"></div><div class="st" id="jMsg">Pilih karakter dulu</div></div>
+        <div class="legend" id="jleg"></div>
+        <div id="ekorOpts" class="hide">
+          <div class="sl">Lebar badan<input type="range" min="0.08" max="0.45" step="0.005" id="bodyW"><span></span></div>
+          <div class="sl">Kedalaman ekor<input type="range" min="0" max="0.7" step="0.01" id="tailDepth"><span></span></div>
+          <div class="hint">Lebar badan: di luar batas ini dianggap ekor/sayap. Kedalaman: bagian di belakang badan dianggap ekor.</div>
+        </div>
+        <div id="flexBox" style="margin-top:10px">
+          <b style="font-size:13px">Sambungan</b>
+          <div class="chips" id="flexRec"></div>
+          <div class="sl">Kelenturan<input type="range" min="0.004" max="0.05" step="0.001" id="blend"><span></span></div>
+          <div class="ticks"><span>◀ Tajam</span><span>Sedang</span><span>Lentur ▶</span></div>
+          <div id="capRow">
+            <div class="sl">Tebal lengan<input type="range" min="0.02" max="0.15" step="0.005" id="cap"><span></span></div>
+            <div class="ticks"><span>◀ Tipis</span><span>Sedang</span><span>Tebal ▶</span></div>
+          </div>
+          <div class="hint" id="flexHint"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="step">3 · UJI GERAK (geser untuk memutar)</div>
+      <div id="stage"><div class="st" id="stMsg">Pilih karakter dulu</div></div>
+      <div class="fxrow" id="fxPlay"></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="btn2" id="flip">↻ Putar 180° (kalau model membelakangi)</button></div>
+      <label>Gerakan yang dipakai di aplikasi</label>
+      <div class="chk" id="fxPick"></div>
+      <div class="hint">Coba tiap gerakan, terutama yang mengangkat tangan (Melambai, Sorak, Menari). Kalau ada bagian yang tertarik, geser titik sendi atau ubah Sambungan, lalu coba lagi.</div>
+
+      <div class="step" style="margin-top:16px">4 · SIMPAN</div>
+      <div class="btnrow">
+        <button class="btn" id="saveRig">Simpan rig</button>
+        <button class="btn2" id="toGift">🎁 Jadikan gift →</button>
+      </div>
+      <div class="msg" id="rmsg"></div>
+    </div>
+  </div>
+</div>
+
+<script src="../gift-admin/lib/three.min.js"></script>
+<script src="../gift-admin/lib/OrbitControls.js"></script>
+<script src="../gift-admin/lib/GLTFLoader.js"></script>
+<script src="../gift-admin/lib/parted.js?v=__V__"></script>
+<script src="../gift-admin/lib/rig.js?v=__V__"></script>
+<script src="../gift-admin/lib/fxr.js?v=__V__"></script>
+<script src="../gift-admin/lib/yf3d.js?v=__V__"></script>
+<script>
+(function () {
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
