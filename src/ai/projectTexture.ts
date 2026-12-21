@@ -550,15 +550,38 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // lower-lid crease, below the same spot), then slide the picture between brim/forehead and nose so the
   // eyes land on the mesh eyes. Nose and mouth stay where they are. Only used when both sides agree.
   let eyeShift = 0, eyeRow = -1, faceTop = -1, noseRow = -1;
+  let eyeAnchors: [number, number][] = []; // (mesh row, picture-row offset), piecewise linear
   {
     const c = DW >> 1;
     let top = 0;
     while (top < DH && zFront[top * DW + c] === -Infinity) top++;
     const start = visorLedge >= 0 ? visorLedge + Math.round(DH * 0.015) : top + Math.round(DH * 0.05);
+    // nose tip = the most "peaked" point (sticks out more than the face beside it); a hair fringe or
+    // brim can be further forward, but it is wide and flat, so it does not win here
     let nz = -Infinity, nx = c, ny = -1;
-    for (let y = start; y < Math.min(DH, start + Math.round(DH * 0.3)); y++)
-      for (let x = c - Math.round(DW * 0.1); x <= c + Math.round(DW * 0.1); x++)
-        if (zFront[y * DW + x] > nz) { nz = zFront[y * DW + x]; ny = y; nx = x; }
+    const side = Math.round(DW * 0.04);
+    // stop above the chin: the first row where the centre falls far back (neck / hood opening)
+    let yEnd = Math.min(DH, start + Math.round(DH * 0.16));
+    for (let y = start + Math.round(DH * 0.03); y < yEnd; y++) {
+      const z = zFront[y * DW + c], zs0 = zFront[start * DW + c];
+      if (z === -Infinity || (zs0 > -Infinity && z < zs0 - size.y * 0.04)) { yEnd = Math.max(start + Math.round(DH * 0.03), y - Math.round(DH * 0.03)); break; }
+    }
+    const peakAt = (x: number, y: number) => {
+      const z = zFront[y * DW + x], l = zFront[y * DW + x - side], r = zFront[y * DW + x + side];
+      return z === -Infinity || l === -Infinity || r === -Infinity ? -Infinity : z - Math.max(l, r);
+    };
+    let maxPeak = 0;
+    for (let y = start; y < yEnd; y++) for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) maxPeak = Math.max(maxPeak, peakAt(x, y));
+    // the first clearly peaked spot from the top is the nose (chin, collar, bag come later)
+    let firstY = -1;
+    for (let y = start; y < yEnd && firstY < 0; y++)
+      for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) if (peakAt(x, y) > maxPeak * 0.6) { firstY = y; break; }
+    if (firstY >= 0)
+      for (let y = firstY; y < Math.min(yEnd, firstY + Math.round(DH * 0.03)); y++)
+        for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) {
+          const z = zFront[y * DW + x];
+          if (peakAt(x, y) > maxPeak * 0.3 && z > nz) { nz = z; ny = y; nx = x; }
+        }
     const lumAt = (x: number, y: number) => { const q = rgb(x, y); return q ? 0.299 * q[0] + 0.587 * q[1] + 0.114 * q[2] : -1; };
     if (ny > start + DH * 0.03) {
       const skinL: number[] = [];
@@ -588,16 +611,46 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         const zs = (x: number, y: number) => { let a = 0, k = 0; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const z = zFront[(y + dy) * DW + x + dx]; if (z > -Infinity) { a += z; k++; } } return k ? a / k : 0; };
         const d2 = (x0: number, x1: number, y: number) => { let a = 0; for (let x = x0; x <= x1; x++) a += zs(x, y + 2) + zs(x, y - 2) - 2 * zs(x, y); return a / (x1 - x0 + 1); };
         const meshEyes: number[] = [];
-        for (const e of eyes) {
-          const x0 = Math.round(e.x - DW * 0.03), x1 = Math.round(e.x + DW * 0.03);
-          const a = Math.max(Math.round(e.y - DH * 0.04), start + Math.round(DH * 0.005)), b = Math.min(Math.round(e.y + DH * 0.06), ny - 2);
-          let best = -Infinity, crease = -1;
-          for (let y = a; y < b; y++) { const v = d2(x0, x1, y); if (v > best) { best = v; crease = y; } }
-          if (crease < 0) break;
-          let low = Infinity, bulge = -1;
-          for (let y = Math.max(a, crease - Math.round(DH * 0.03)); y < crease; y++) { const v = d2(x0, x1, y); if (v < low) { low = v; bulge = y; } }
-          if (bulge < 0) break;
-          meshEyes.push(bulge);
+        /** where the hair (fringe) ends and the forehead starts in this column: after the steepest backward step */
+        const hairEnd = (x: number, y0: number, y1: number) => {
+          let bestD = 0, by = -1;
+          for (let y = y0; y + 4 < y1; y++) {
+            const za = zFront[y * DW + x], zb = zFront[(y + 4) * DW + x];
+            if (za === -Infinity || zb === -Infinity) continue;
+            if (za - zb > bestD) { bestD = za - zb; by = y; }
+          }
+          if (by < 0 || bestD < size.y * 0.006) return -1;
+          let y = by;
+          while (y + 4 < y1 && zFront[y * DW + x] - zFront[(y + 4) * DW + x] > bestD * 0.25) y++;
+          return y + 2;
+        };
+        // a hair fringe makes a strong crease too: look for the eyes below it
+        let hairStop = start, meshHairRow = -1;
+        if (visorLedge < 0) {
+          const hs: number[] = [];
+          const eyAvg = (eyes[0].y + eyes[1].y) / 2;
+          for (let x = c - Math.round(DW * 0.08); x <= c + Math.round(DW * 0.08); x++) {
+            const h = hairEnd(x, top + Math.round(DH * 0.02), Math.round(eyAvg + DH * 0.01));
+            if (h >= 0) hs.push(h);
+          }
+          if (hs.length > DW * 0.1) { meshHairRow = hs.sort((p, q) => p - q)[hs.length >> 1]; hairStop = Math.max(start, meshHairRow); }
+        }
+        {
+          // both eyes sit at the same height: add up their row profiles (one noisy side cannot mislead)
+          const ey = (eyes[0].y + eyes[1].y) / 2;
+          const a = Math.max(Math.round(ey - DH * 0.04), hairStop + Math.round(DH * 0.005)), b = Math.min(Math.round(ey + DH * 0.06), ny - 2);
+          const prof: number[] = [];
+          for (let y = a; y < b; y++) {
+            let v = 0;
+            for (const e of eyes) v += d2(Math.round(e.x - DW * 0.03), Math.round(e.x + DW * 0.03), y);
+            prof.push(v);
+          }
+          // eyeball = the lowest clear bulge (convex row) above the nose; the brow ridge is a bulge too, but higher
+          const minV = Math.min(0, ...prof);
+          let bulge = -1;
+          for (let k = prof.length - 2; k >= 1; k--)
+            if (prof[k] <= prof[k - 1] && prof[k] <= prof[k + 1] && prof[k] < minV * 0.3 && a + k < ny - DH * 0.01) { bulge = a + k; break; }
+          if (bulge >= 0) meshEyes.push(bulge, bulge);
         }
         if (meshEyes.length === 2 && Math.abs(meshEyes[0] - meshEyes[1]) < DH * 0.015) {
           const pe = (eyes[0].y + eyes[1].y) / 2, me = (meshEyes[0] + meshEyes[1]) / 2;
@@ -605,6 +658,35 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
           // the mesh eye must sit clearly below the brim/forehead (not a closed eye hidden in the brim's shadow)
           if (Math.abs(pe - me) > DH * 0.004 && Math.abs(pe - me) < DH * 0.04 && me - top0 > DH * 0.03 && me < ny) {
             eyeShift = pe - me; eyeRow = me; faceTop = top0; noseRow = ny + Math.round((ny - me) * 0.6);
+            const band = DH * 0.012;
+            if (visorLedge >= 0) {
+              // under a brim: the strip from the brim to the eyes moves as one piece
+              eyeAnchors = [[faceTop - 2, 0], [faceTop - 1, eyeShift], [eyeRow + band, eyeShift], [noseRow, 0]];
+            } else {
+              // no brim: stretch from the top of the head; if the hairline can be found on both, pin it too
+              // (so the forehead skin does not land on the hair and the hair not on the forehead)
+              eyeAnchors = [[top, 0]];
+              const sk = [0, 0, 0]; let ns = 0;
+              for (let y = ny - Math.round(DH * 0.02); y < ny; y++) for (let x = nx - Math.round(DW * 0.04); x <= nx + Math.round(DW * 0.04); x++) { const q = rgb(x, y); if (q) { sk[0] += q[0]; sk[1] += q[1]; sk[2] += q[2]; ns++; } }
+              const picHair: number[] = [];
+              if (ns && meshHairRow > 0) {
+                sk[0] /= ns; sk[1] /= ns; sk[2] /= ns;
+                for (let x = c - Math.round(DW * 0.08); x <= c + Math.round(DW * 0.08); x++) {
+                  let run = 0;
+                  for (let y = top + Math.round(DH * 0.01); y < pe - DH * 0.02; y++) {
+                    const q = rgb(x, y);
+                    run = q && Math.hypot(q[0] - sk[0], q[1] - sk[1], q[2] - sk[2]) < 60 ? run + 1 : 0;
+                    if (run === 2) { picHair.push(y - 1); break; }
+                  }
+                }
+              }
+              const span = Math.round(DW * 0.08) * 2 + 1;
+              if (picHair.length > span * 0.6) {
+                const mh = meshHairRow, ph = picHair.sort((p, q) => p - q)[picHair.length >> 1];
+                if (ph > top && Math.abs(ph - mh) < DH * 0.08 && ph < pe - DH * 0.015 && mh < eyeRow - band - 2) eyeAnchors.push([mh, ph - mh]);
+              }
+              eyeAnchors.push([eyeRow - band, eyeShift], [eyeRow + band, eyeShift], [noseRow, 0]);
+            }
           }
         }
       }
@@ -614,14 +696,18 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // The whole strip from the brim down to just below the eyes moves as one piece (eyes keep their shape);
   // below that it fades out towards the mouth.
   const eyeOffset = (y: number) => {
-    if (!eyeShift || y <= faceTop - 2 || y >= noseRow) return 0;
-    const full = eyeRow + DH * 0.012;
-    return y <= full ? eyeShift : eyeShift * (noseRow - y) / Math.max(1, noseRow - full);
+    const A = eyeAnchors;
+    if (!A.length || y <= A[0][0] || y >= A[A.length - 1][0]) return 0;
+    for (let i = 1; i < A.length; i++) if (y <= A[i][0]) {
+      const [y0, o0] = A[i - 1], [y1, o1] = A[i];
+      return o0 + ((o1 - o0) * (y - y0)) / Math.max(1e-6, y1 - y0);
+    }
+    return 0;
   };
 
   const visorV = (p: THREE.Vector3, v: number) => {
     const [x, y] = toD(p), xi = Math.min(DW - 1, Math.max(0, Math.floor(x))), yi = Math.floor(y);
-    if (eyeShift) v -= eyeOffset(y) / DH;
+    if (eyeAnchors.length) v -= eyeOffset(y) / DH;
     if (!visorColumns) return v;
     const z0 = visor[xi * 4];
     if (z0 < 0 || yi < z0 || yi > visor[xi * 4 + 1]) return v;
