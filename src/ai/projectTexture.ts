@@ -20,7 +20,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 export type ProjectOptions = { fromBack?: boolean | 'auto'; tileSize?: number; backImage?: Blob; sideImages?: Blob[] };
 /** Which side of the character a side picture was used for (null = not used: same side as an earlier picture). */
 export type SideUse = 'left' | 'right' | null;
-export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean; eyesAligned: boolean; sides: SideUse[]; sideMatch: number[] };
+export type ProjectResult = { blob: Blob; fromBack: boolean; matchFront: number; matchBack: number; usedBackImage: boolean; backFlipped: boolean; backMatch: number; hiddenTriangles: number; fitBefore: number; fitAfter: number; partsAligned: number; visorFixed: boolean; eyesAligned: boolean; faceAligned: boolean; sides: SideUse[]; sideMatch: number[] };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -555,38 +555,71 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // lower-lid crease, below the same spot), then slide the picture between brim/forehead and nose so the
   // eyes land on the mesh eyes. Nose and mouth stay where they are. Only used when both sides agree.
   let eyeShift = 0, eyeRow = -1, faceTop = -1, noseRow = -1;
+  let headC = -1, headW = 0, noseY = -1; // for the face fit below
   let eyeAnchors: [number, number][] = []; // (mesh row, picture-row offset), piecewise linear
   {
-    const c = DW >> 1;
+    // centre of the head, not of the whole model: a backpack, tail or raised arm on one side shifts the box
     let top = 0;
-    while (top < DH && zFront[top * DW + c] === -Infinity) top++;
-    const start = visorLedge >= 0 ? visorLedge + Math.round(DH * 0.015) : top + Math.round(DH * 0.05);
-    // nose tip = the most "peaked" point (sticks out more than the face beside it); a hair fringe or
-    // brim can be further forward, but it is wide and flat, so it does not win here
-    let nz = -Infinity, nx = c, ny = -1;
-    const side = Math.round(DW * 0.04);
-    // stop above the chin: the first row where the centre falls far back (neck / hood opening)
-    let yEnd = Math.min(DH, start + Math.round(DH * 0.16));
-    for (let y = start + Math.round(DH * 0.03); y < yEnd; y++) {
-      const z = zFront[y * DW + c], zs0 = zFront[start * DW + c];
-      if (z === -Infinity || (zs0 > -Infinity && z < zs0 - size.y * 0.04)) { yEnd = Math.max(start + Math.round(DH * 0.03), y - Math.round(DH * 0.03)); break; }
+    while (top < DH - 1 && !zFront.subarray(top * DW, top * DW + DW).some((z) => z > -Infinity)) top++;
+    const mids: number[] = [];
+    for (let y = top + Math.round(DH * 0.01); y < Math.min(DH, top + Math.round(DH * 0.12)); y++) {
+      let l = -1, r = -1;
+      for (let x = 0; x < DW; x++) if (zFront[y * DW + x] > -Infinity) { if (l < 0) l = x; r = x; }
+      if (l >= 0) mids.push((l + r) / 2);
     }
+    const c = mids.length ? Math.round(mids.sort((p, q) => p - q)[mids.length >> 1]) : DW >> 1;
+    {
+      const ws: number[] = [];
+      for (let y = top + Math.round(DH * 0.01); y < Math.min(DH, top + Math.round(DH * 0.12)); y++) {
+        let l = -1, r = -1;
+        for (let x = 0; x < DW; x++) if (zFront[y * DW + x] > -Infinity) { if (l < 0) l = x; r = x; }
+        if (l >= 0) ws.push(r - l);
+      }
+      headW = ws.length ? Math.max(...ws) : 0;
+    }
+    headC = c;
+    while (top < DH && zFront[top * DW + c] === -Infinity) top++;
+    let start = visorLedge >= 0 ? visorLedge + Math.round(DH * 0.015) : top + Math.round(DH * 0.05);
+    let nz = -Infinity, nx = c, ny = -1, firstY = -1, maxPeak = 0, yEnd = DH;
+    const side = Math.round(DW * 0.04);
     const peakAt = (x: number, y: number) => {
       const z = zFront[y * DW + x], l = zFront[y * DW + x - side], r = zFront[y * DW + x + side];
       return z === -Infinity || l === -Infinity || r === -Infinity ? -Infinity : z - Math.max(l, r);
     };
-    let maxPeak = 0;
-    for (let y = start; y < yEnd; y++) for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) maxPeak = Math.max(maxPeak, peakAt(x, y));
-    // the first clearly peaked spot from the top is the nose (chin, collar, bag come later)
-    let firstY = -1;
-    for (let y = start; y < yEnd && firstY < 0; y++)
-      for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) if (peakAt(x, y) > maxPeak * 0.6) { firstY = y; break; }
-    if (firstY >= 0)
-      for (let y = firstY; y < Math.min(yEnd, firstY + Math.round(DH * 0.03)); y++)
-        for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) {
-          const z = zFront[y * DW + x];
-          if (peakAt(x, y) > maxPeak * 0.3 && z > nz) { nz = z; ny = y; nx = x; }
-        }
+    const findNose = () => {
+      nz = -Infinity; nx = c; ny = -1; firstY = -1; maxPeak = 0;
+      // nose tip = the most "peaked" point (sticks out more than the face beside it); a hair fringe or
+      // brim can be further forward, but it is wide and flat, so it does not win here
+      // stop above the chin: the first row where the centre falls far back (neck / hood opening)
+      yEnd = Math.min(DH, start + Math.round(DH * 0.16));
+      for (let y = start + Math.round(DH * 0.03); y < yEnd; y++) {
+        const z = zFront[y * DW + c], zs0 = zFront[start * DW + c];
+        if (z === -Infinity || (zs0 > -Infinity && z < zs0 - size.y * 0.04)) { yEnd = Math.max(start + Math.round(DH * 0.03), y - Math.round(DH * 0.03)); break; }
+      }
+      for (let y = start; y < yEnd; y++) for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) maxPeak = Math.max(maxPeak, peakAt(x, y));
+      // the first clearly peaked spot from the top is the nose (chin, collar, bag come later)
+      for (let y = start; y < yEnd && firstY < 0; y++)
+        for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) if (peakAt(x, y) > maxPeak * 0.6) { firstY = y; break; }
+      if (firstY >= 0)
+        for (let y = firstY; y < Math.min(yEnd, firstY + Math.round(DH * 0.03)); y++)
+          for (let x = c - Math.round(DW * 0.05); x <= c + Math.round(DW * 0.05); x++) {
+            const z = zFront[y * DW + x];
+            if (peakAt(x, y) > maxPeak * 0.3 && z > nz) { nz = z; ny = y; nx = x; }
+          }
+    };
+    findNose();
+    if (ny <= start + DH * 0.03 && visorLedge < 0) {
+      // a frame around the face (hijab or hood rim, thick fringe) made the "nose": its edge is a ledge where
+      // the depth drops going down. Look again below the strongest such ledge in the upper head.
+      let best = 0, by = -1;
+      for (let y = top + Math.round(DH * 0.02); y < top + Math.round(DH * 0.16); y++) {
+        let drop = 0, k = 0;
+        for (let x = c - 3; x <= c + 3; x++) { const za = zFront[y * DW + x], zb = zFront[(y + 4) * DW + x]; if (za > -Infinity && zb > -Infinity) { drop += za - zb; k++; } }
+        if (k && drop / k > best) { best = drop / k; by = y; }
+      }
+      if (by >= 0 && best > size.y * 0.006) { start = by + 4 + Math.round(DH * 0.015); findNose(); }
+    }
+    noseY = ny > start + DH * 0.03 ? ny : -1;
     const lumAt = (x: number, y: number) => { const q = rgb(x, y); return q ? 0.299 * q[0] + 0.587 * q[1] + 0.114 * q[2] : -1; };
     if (ny > start + DH * 0.03) {
       const skinL: number[] = [];
@@ -697,6 +730,103 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       }
     }
   }
+  // Whole-face fit (when the eye alignment above found nothing to do): the AI often makes the face a bit
+  // smaller, wider or off-centre inside a hijab / hood / hair frame. Line up the picture's face details
+  // (colour edges: eyes, brows, nose, mouth, the frame's edge) with the mesh relief (creases and bumps)
+  // by a scale + shift of the face area only, fading out towards the outline of the head.
+  let faceFit: { tx: number; sx: number; ty: number; sy: number; cx: number; cy: number; ax: number; ay: number } | null = null;
+  let faceGain = 0;
+  if (!eyeAnchors.length && !visorColumns && noseY > 0 && headW > DW * 0.08) {
+    const k = (DH / (size.y || 1)) / (DW / (size.x || 1)); // rows per column of the same length
+    const cF = fromBack ? DW - 1 - headC : headC;
+    const bx0 = Math.max(1, Math.round(cF - headW * 0.3)), bx1 = Math.min(DW - 2, Math.round(cF + headW * 0.3));
+    const by0 = Math.max(1, Math.round(noseY - headW * 0.45 * k)), by1 = Math.min(DH - 2, Math.round(noseY + headW * 0.22 * k));
+    const mx = Math.round(headW * 0.2), my = Math.round(headW * 0.2 * k);
+    const rx0 = Math.max(0, bx0 - mx), rx1 = Math.min(DW, bx1 + mx), ry0 = Math.max(0, by0 - my), ry1 = Math.min(DH, by1 + my);
+    const RW = rx1 - rx0, RH = ry1 - ry0;
+    if (RW > 8 && RH > 8 && by1 - by0 > 8) {
+      // mesh: |laplacian| of the (smoothed) depth; picture: colour gradient
+      const zr = new Float32Array(RW * RH), pr = new Float32Array(RW * RH * 3), ok = new Uint8Array(RW * RH);
+      let zmin = Infinity;
+      for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+        const gx = rx0 + x, z = zFront[(ry0 + y) * DW + (fromBack ? DW - 1 - gx : gx)];
+        if (z > -Infinity) zmin = Math.min(zmin, z);
+      }
+      for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+        const gx = rx0 + x, z = zFront[(ry0 + y) * DW + (fromBack ? DW - 1 - gx : gx)];
+        zr[y * RW + x] = z > -Infinity ? z : zmin;
+        const q = rgb(gx, ry0 + y);
+        if (q) { ok[y * RW + x] = 1; pr[(y * RW + x) * 3] = q[0]; pr[(y * RW + x) * 3 + 1] = q[1]; pr[(y * RW + x) * 3 + 2] = q[2]; }
+      }
+      const zb = blur(zr, RW, RH, 1);
+      const chan = [0, 1, 2].map((ch) => blur(Float32Array.from({ length: RW * RH }, (_, i) => pr[i * 3 + ch]), RW, RH, 1));
+      const mf = new Float32Array(RW * RH), pf = new Float32Array(RW * RH);
+      for (let y = 1; y < RH - 1; y++) for (let x = 1; x < RW - 1; x++) {
+        const i = y * RW + x;
+        mf[i] = Math.abs(zb[i - 1] + zb[i + 1] + zb[i - RW] + zb[i + RW] - 4 * zb[i]) / (size.y || 1);
+        if (!ok[i]) continue;
+        let g2 = 0;
+        for (const cb of chan) { const gx = cb[i + 1] - cb[i - 1], gy = cb[i + RW] - cb[i - RW]; g2 += gx * gx + gy * gy; }
+        pf[i] = Math.sqrt(g2);
+      }
+      const logn = (a: Float32Array) => {
+        const b2 = blur(a, RW, RH, 1.5), vals: number[] = [];
+        for (let y = by0 - ry0; y < by1 - ry0; y++) for (let x = bx0 - rx0; x < bx1 - rx0; x++) vals.push(b2[y * RW + x]);
+        vals.sort((p, q) => p - q);
+        const med = vals[vals.length >> 1] || 1e-9;
+        for (let i = 0; i < b2.length; i++) b2[i] = Math.log1p(b2[i] / med);
+        return b2;
+      };
+      const M = logn(mf), Pf = logn(pf);
+      // sample points of the face box (every 2nd cell), mesh values standardised
+      const pts: number[] = [], mv: number[] = [];
+      for (let y = by0; y < by1; y += 2) for (let x = bx0; x < bx1; x += 2) { pts.push(x, y); mv.push(M[(y - ry0) * RW + (x - rx0)]); }
+      const n = mv.length, mm = mv.reduce((p, q) => p + q, 0) / n;
+      const ms = Math.sqrt(mv.reduce((p, q) => p + (q - mm) * (q - mm), 0) / n) || 1;
+      for (let i = 0; i < n; i++) mv[i] = (mv[i] - mm) / ms;
+      const samp = (x: number, y: number) => {
+        x -= rx0; y -= ry0;
+        if (x < 0 || y < 0 || x > RW - 1.001 || y > RH - 1.001) return 0;
+        const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, i = y0 * RW + x0;
+        return (Pf[i] * (1 - fx) + Pf[i + 1] * fx) * (1 - fy) + (Pf[i + RW] * (1 - fx) + Pf[i + RW + 1] * fx) * fy;
+      };
+      const score = (tx: number, sx: number, ty: number, sy: number) => {
+        let s1 = 0, s2 = 0, s3 = 0;
+        for (let i = 0; i < n; i++) {
+          const v = samp(cF + tx + (pts[i * 2] - cF) * sx, by0 + ty + (pts[i * 2 + 1] - by0) * sy);
+          s1 += v; s2 += v * v; s3 += v * mv[i];
+        }
+        const mean = s1 / n, sd = Math.sqrt(Math.max(1e-12, s2 / n - mean * mean));
+        return s3 / n / sd;
+      };
+      const base = score(0, 1, 0, 1);
+      const stx = headW * 0.017, sty = headW * 0.017 * k, lim = 8;
+      let best = base, bp = [0, 1, 0, 1];
+      for (let a = -lim; a <= lim; a++) for (const sx of [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1])
+        for (let b2 = -lim; b2 <= lim; b2++) for (const sy of [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25]) {
+          const sc = score(a * stx, sx, b2 * sty, sy);
+          if (sc > best) { best = sc; bp = [a * stx, sx, b2 * sty, sy]; }
+        }
+      // polish
+      for (let it = 0; it < 3; it++) for (const [j, d] of [[0, stx / 3], [1, 0.0167], [2, sty / 3], [3, 0.0167]] as [number, number][])
+        for (const sg of [-1, 1]) { const q = bp.slice(); q[j] += sg * d; const sc = score(q[0], q[1], q[2], q[3]); if (sc > best) { best = sc; bp = q; } }
+      faceGain = best - base;
+      const atEdge = Math.abs(bp[0]) > stx * (lim - 0.5) || Math.abs(bp[2]) > sty * (lim - 0.5);
+      if (faceGain > 0.15 && best > 0.3 && !atEdge)
+        faceFit = { tx: bp[0], sx: bp[1], ty: bp[2], sy: bp[3], cx: cF, cy: by0, ax: (bx1 - bx0) / 2, ay: (by1 - by0) / 2 };
+    }
+  }
+  /** front-side (u, v) of the mesh → (u, v) after the face fit */
+  const faceWarp = (fu: number, v: number): [number, number] => {
+    if (!faceFit) return [fu, v];
+    const F = faceFit, x = fu * DW - 0.5, y = (1 - v) * DH - 0.5;
+    const ex = (x - F.cx) / F.ax, ey = (y - (F.cy + F.ay)) / F.ay, r = Math.sqrt(Math.sqrt(ex ** 4 + ey ** 4)); // rounded box
+    const w = r <= 1 ? 1 : r >= 1.6 ? 0 : 1 - THREE.MathUtils.smoothstep(r, 1, 1.6);
+    if (!w) return [fu, v];
+    const nx = x + w * (F.cx + F.tx + (x - F.cx) * F.sx - x), ny2 = y + w * (F.cy + F.ty + (y - F.cy) * F.sy - y);
+    return [(nx + 0.5) / DW, 1 - (ny2 + 0.5) / DH];
+  };
+
   /** mesh row → picture row offset (rows) for the eye alignment: full at the eyes, fading to 0 at the brim/forehead and the nose */
   // The whole strip from the brim down to just below the eyes moves as one piece (eyes keep their shape);
   // below that it fades out towards the mouth.
@@ -855,7 +985,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
           u = (su - f.tx - (1 - f.sx) / 2) / f.sx;
           v = 1 - ((1 - v) - f.ty - (1 - f.sy) / 2) / f.sy;
           slot = sideCam === 1 ? 2 : 3;
-        } else if (half === 0) [u, v] = toPicture(u, visorV(p, v)); // front picture: silhouette-fitted + per-part detail alignment
+        } else if (half === 0) { [u, v] = faceWarp(u, visorV(p, v)); [u, v] = toPicture(u, v); } // front picture: silhouette-fitted + per-part detail alignment
         uv[(i + k) * 2] = (slot + THREE.MathUtils.clamp(u, 0.001, 0.999)) / 4;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
@@ -874,5 +1004,5 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
 
   const out = await new GLTFExporter().parseAsync(scene, { binary: true });
   texture.dispose();
-  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0, eyesAligned: eyeShift !== 0, sides, sideMatch };
+  return { blob: new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' }), fromBack, matchFront, matchBack, usedBackImage, backFlipped, backMatch, hiddenTriangles: hidden, fitBefore, fitAfter: fit.iou, partsAligned: shifts?.moved ?? 0, visorFixed: visorColumns > 0, eyesAligned: eyeShift !== 0, faceAligned: !!faceFit, sides, sideMatch };
 }
