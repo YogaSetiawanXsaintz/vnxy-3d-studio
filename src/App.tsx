@@ -7,6 +7,7 @@ import { projectImageOntoModel } from './ai/projectTexture';
 import { simpleRig } from './ai/simpleRig';
 import { animateRigged, inspectCharacter, loadAnimation, rigAndAnimate, type AnimResult, type AnimSource, type Markers, type ModelPrep } from './ai/animRig';
 import RigMarkers from './viewer/RigMarkers';
+import BoneRig from './viewer/BoneRig';
 import { AiError, checkEngine, generateShape, HUNYUAN_SPACE, type GenProgress } from './ai/hunyuan3d';
 
 /**
@@ -35,12 +36,27 @@ function progressText(p: GenProgress): string {
 export default function App() {
   const [page, setPage] = useState('Create 3D');
   const [rigFrameH, setRigFrameH] = useState(0);
+  const [rigMode, setRigMode] = useState<'gift' | 'bone'>('gift');
+  const [boneId, setBoneId] = useState('');
+  const [boneModel, setBoneModel] = useState<Blob | null>(null);
   useEffect(() => {
     const on = (e: MessageEvent) => { if (e.origin === location.origin && typeof e.data?.vnxyRigHeight === 'number') setRigFrameH(Math.min(6000, Math.max(600, e.data.vnxyRigHeight))); };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, []);
   const [projects, setProjects] = useState<Project[]>(loadProjects);
+  // Rigging Studio (rig tulang): the chosen character's coloured model, else the plain one
+  useEffect(() => {
+    let alive = true;
+    setBoneModel(null);
+    if (!boneId) return;
+    (async () => {
+      const p = loadProjects().find((x) => x.id === boneId);
+      const b = (p?.hasTexture ? await getTextured(boneId).catch(() => undefined) : undefined) ?? await getModel(boneId).catch(() => undefined);
+      if (alive) setBoneModel(b ?? null);
+    })();
+    return () => { alive = false; };
+  }, [boneId]);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Project | null>(null);
   const [image, setImage] = useState<string | null>(null);
@@ -454,7 +470,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{n === 'Animation Studio' && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.11</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.12</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
     {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}
@@ -569,7 +585,28 @@ export default function App() {
           <div className="notice"><AlertCircle size={16} /><span>Batasan jujur: GPU gratis Hugging Face memberi kuota harian kecil (sekitar 2 menit GPU per hari untuk pengunjung tanpa login, dihitung per jaringan/IP). Biasanya cukup untuk beberapa kali generate. Jika kuota habis, aplikasi menampilkan pesannya dan kamu bisa mencoba lagi besok. Hasil berupa bentuk 3D tanpa tekstur. Animasi: di 3D Viewer tekan "Tambah animasi…" lalu pilih file animasi Mixamo (GLB/FBX).</span></div>
         </section>}
 
-        {page === 'Rigging Studio' && <section className="panel rig-panel"><iframe title="Rigging Studio" className="rig-frame" style={rigFrameH ? { height: rigFrameH } : undefined} src={'/rigging-studio/' + ((aiModel?.projectId ?? selected?.id) ? '?id=' + encodeURIComponent((aiModel?.projectId ?? selected?.id)!) : '')} /></section>}
+        {page === 'Rigging Studio' && <>
+          <div className="rig-tabs" role="tablist" aria-label="Jenis rig">
+            <button role="tab" aria-selected={rigMode === 'gift'} className={rigMode === 'gift' ? 'on' : ''} onClick={() => setRigMode('gift')}><b>🎁 Rig gift (Your Friends)</b><small>Bentuk tubuh & gerakan untuk Panel Gift dan aplikasi</small></button>
+            <button role="tab" aria-selected={rigMode === 'bone'} className={rigMode === 'bone' ? 'on' : ''} onClick={() => { setRigMode('bone'); if (!boneId) setBoneId(aiModel?.projectId ?? selected?.id ?? ''); }}><b>🦴 Rig tulang (Mixamo · GLB)</b><small>27 tulang, uji pose, unduh GLB ber-rig</small></button>
+          </div>
+          {rigMode === 'gift' && <section className="panel rig-panel"><iframe title="Rigging Studio" className="rig-frame" style={rigFrameH ? { height: rigFrameH } : undefined} src={'/rigging-studio/' + ((aiModel?.projectId ?? selected?.id) ? '?id=' + encodeURIComponent((aiModel?.projectId ?? selected?.id)!) : '')} /></section>}
+          {rigMode === 'bone' && <section className="panel bone-panel">
+            <div className="bone-pick">
+              <span className="step">KARAKTER</span>
+              <select aria-label="Pilih karakter" value={boneId} onChange={(e) => setBoneId(e.target.value)}>
+                <option value="">— pilih dari My Characters —</option>
+                {projects.filter((p) => p.hasModel).map((p) => <option key={p.id} value={p.id}>{p.name}{p.hasTexture ? ' 🎨' : ''}</option>)}
+              </select>
+            </div>
+            <BoneRig model={boneModel} name={projects.find((p) => p.id === boneId)?.name || 'karakter'} onOpenInViewer={(glb) => {
+              const p = projects.find((x) => x.id === boneId);
+              showModel(boneId, glb, baseName(p?.name || 'karakter') + '-rig.glb', true);
+              setPage('3D Viewer');
+              setNotice('Model ber-rig (27 tulang Mixamo) dibuka. Pakai "Tambah animasi…" untuk menambah gerakan dari Mixamo, lalu Download GLB.');
+            }} />
+          </section>}
+        </>}
         {['Animation Studio', 'Settings'].includes(page) && <section className="panel feature-panel"><div className="feature-icon"><Activity size={30} /></div><h2>{page}</h2><p>{page === 'Settings' ? 'Local workspace settings and storage information.' : 'This module is planned for a later development phase.'}</p><span className="coming">{page === 'Settings' ? 'LOCAL STORAGE ENABLED' : 'COMING SOON'}</span><div className="notice"><AlertCircle size={16} />Animation Studio is not active yet; rigging lives in Rigging Studio. AI generation uses a free Hugging Face Space. No paid service is connected.</div></section>}
 
         <footer>© 2026 VNXYTECH <span>Built for personal creation</span></footer>

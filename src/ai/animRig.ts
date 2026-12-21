@@ -675,8 +675,10 @@ function uniqueName(name: string, taken: string[]) {
   return n;
 }
 
-/** Build a full skeleton for a character without bones, skin it and add the animation. */
-export async function rigAndAnimate(prep: ModelPrep, markers: Markers, src: AnimSource): Promise<AnimResult> {
+export type BuiltRig = { root: THREE.Group; bones: Map<string, THREE.Bone>; meshes: THREE.SkinnedMesh[] };
+
+/** Build a full Mixamo-named skeleton for a character without bones and skin it (rest pose = the model's pose). */
+export function buildRig(prep: ModelPrep, markers: Markers): BuiltRig {
   const J = jointsFromMarkers(prep, markers);
   const root = new THREE.Group();
   root.name = 'VNXY_AnimRig';
@@ -695,6 +697,7 @@ export async function rigAndAnimate(prep: ModelPrep, markers: Markers, src: Anim
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones);
   const weights = skinWeights(prep, J, index, markers);
+  const meshes: THREE.SkinnedMesh[] = [];
   prep.parts.forEach((part, i) => {
     const g = part.geo;
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(weights[i].idx, 4));
@@ -703,12 +706,24 @@ export async function rigAndAnimate(prep: ModelPrep, markers: Markers, src: Anim
     sk.name = part.name;
     root.add(sk);
     sk.bind(skeleton, new THREE.Matrix4());
+    meshes.push(sk);
   });
   root.updateMatrixWorld(true);
+  return { root, bones: byName, meshes };
+}
+
+/** GLB of a rig built with buildRig (bones + skin + texture), optionally with animation clips. */
+export function exportRig(root: THREE.Object3D, clips: THREE.AnimationClip[] = []): Promise<Blob> {
+  return exportGlb(root, clips);
+}
+
+/** Build a full skeleton for a character without bones, skin it and add the animation. */
+export async function rigAndAnimate(prep: ModelPrep, markers: Markers, src: AnimSource): Promise<AnimResult> {
+  const { root, bones } = buildRig(prep, markers);
   const clip = retargetClip(src, src.clips[0], root);
   const frames = (clip.tracks[0]?.times.length) || 0;
   const blob = await exportGlb(root, [clip]);
-  return { blob, clipNames: [clip.name], added: clip.name, bones: bones.length, frames };
+  return { blob, clipNames: [clip.name], added: clip.name, bones: bones.size, frames };
 }
 
 /** Add the animation to a character that already has a humanoid (Mixamo-named) skeleton. */
