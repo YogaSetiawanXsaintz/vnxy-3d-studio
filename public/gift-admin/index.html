@@ -121,7 +121,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
         <label>1 · Model 3D</label>
         <div class="seg" id="srcSeg"><button data-s="mine" class="on">Dari My Characters</button><button data-s="file">Unggah GLB</button></div>
         <div id="srcMine"><select id="mine"></select><div class="hint" id="mineHint"></div>
-        <div class="hint hide" id="studioRig" style="color:#39FF88">✓ Bentuk tubuh, sambungan &amp; gerakan diambil dari Rigging Studio (VNXY 3D Studio). Masih bisa diubah di bawah.</div></div>
+        <div class="hint hide" id="studioRig" style="color:#39FF88">✓ Bentuk tubuh, titik sendi, sambungan &amp; gerakan sudah terisi otomatis (dari file yang disiapkan / Rigging Studio). Masih bisa diubah di bawah.</div></div>
         <div id="srcFile" class="hide"><input id="glb" type="file" accept=".glb,model/gltf-binary"><div class="hint">File .glb maks 30 MB (hasil VNXY 3D Studio, Hunyuan, dll).</div></div>
         <div id="keepModel" class="hint hide">Model lama tetap dipakai. Pilih model lain di atas untuk menggantinya.</div>
         <label>Tekstur terpisah (opsional, untuk GLB tanpa warna)</label>
@@ -239,10 +239,10 @@ label{display:block;font-size:12px;color:var(--muted);margin-top:10px}
 <script src="lib/three.min.js"></script>
 <script src="lib/OrbitControls.js"></script>
 <script src="lib/GLTFLoader.js"></script>
-<script src="lib/parted.js?v=3.2.3"></script>
-<script src="lib/rig.js?v=3.2.3"></script>
-<script src="lib/fxr.js?v=3.2.3"></script>
-<script src="lib/yf3d.js?v=3.2.3"></script>
+<script src="lib/parted.js?v=3.3"></script>
+<script src="lib/rig.js?v=3.3"></script>
+<script src="lib/fxr.js?v=3.3"></script>
+<script src="lib/yf3d.js?v=3.3"></script>
 <script>
 (function () {
 'use strict';
@@ -432,8 +432,30 @@ $('glb').onchange = function () {
   if (f.size > 30 * 1024 * 1024) { alert('File lebih dari 30 MB.'); this.value = ''; return; }
   if (!$('cname').value) $('cname').value = f.name.replace(/\.glb$/i, '').slice(0, 24);
   $('studioRig').classList.add('hide');
-  setModel(f);
+  // GLB yang sudah disiapkan (titik sendi, kelenturan, gerakan) disimpan di asset.extras.yfGift -> langsung terisi
+  readGlbSetup(f).then(function (g) {
+    var used = false;
+    if (g) {
+      try { used = applyStudioRig(g); } catch (e) { used = false; }
+      if (used) {
+        if (g.name) $('cname').value = String(g.name).slice(0, 24);
+        if (g.sound && !$('csound').value) $('csound').value = String(g.sound).slice(0, 40);
+        if (g.title && !$('gtitle').value) $('gtitle').value = String(g.title).slice(0, 40);
+        if (g.letter && !$('gletter').value) $('gletter').value = String(g.letter);
+      }
+    }
+    $('studioRig').classList.toggle('hide', !used);
+    setModel(f);
+  });
 };
+function readGlbSetup(f) {
+  return f.slice(0, 4 * 1024 * 1024).arrayBuffer().then(function (b) {
+    var dv = new DataView(b); if (dv.getUint32(0, true) !== 0x46546C67) return null;
+    var len = dv.getUint32(12, true); if (len > b.byteLength - 20) return null;
+    var j = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 20, len)));
+    return (j.asset && j.asset.extras && j.asset.extras.yfGift) || null;
+  }).catch(function () { return null; });
+}
 $('tex').onchange = function () {
   var f = this.files[0]; if (texObjUrl) URL.revokeObjectURL(texObjUrl);
   F.texBlob = f || null; texObjUrl = f ? URL.createObjectURL(f) : null; F.texUrl = texObjUrl || (F.oldChar && F.oldChar.tex ? pub(F.folder, F.oldChar.tex) : null);
