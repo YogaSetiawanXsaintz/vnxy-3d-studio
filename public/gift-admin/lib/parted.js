@@ -56,10 +56,13 @@
           if (t < 0 || t > 1 + ext) return;
           var tt = Math.min(1, t), dx = px - (ax + vx * tt), dy = py - (ay + vy * tt), d = Math.sqrt(dx * dx + dy * dy);
           var rr = cap * (t > 0.75 ? 1 + Math.min(1, (t - 0.75) / 0.25) * 1.2 : 1);
-          if (d < rr && d < bd) { bd = d; best = S[0]; }
+          // 1 = inti lengan (garis bahu->tangan), 2 = ujung yang diperluas (hanya dipakai bila
+          // titiknya memang menyambung ke tangan; dicek di build() supaya paha/tas di dekat tangan tidak ikut)
+          if (d < rr && d < bd) { bd = d; best = S[0] * (t <= 1 && d < cap ? 1 : 2); }
         });
         return best;
       };
+      R.segs = segs; R.cap = cap;
     }
     return {
       headBottom: hb, legTop: lt, capRef: R,
@@ -281,6 +284,104 @@
     geo.setAttribute('normal', new T.BufferAttribute(N, 3));
   }
 
+  /**
+   * Segitiga yang menyambungkan lengan dengan bagian lain JAUH dari bahu (mis. tangan yang menempel ke paha
+   * pada model satu mesh) dilepas, supaya saat lengan diangkat tidak muncul "tali" panjang yang melar.
+   * Sambungan di bahu tetap utuh (di sana kulit memang harus melentur).
+   */
+  function cutArmSeams(g, list, C, nxy) {
+    var SI = g.attributes.skinIndex.array, ix = g.index.array, R = C.capRef, k = R.aspect, chain = {};
+    list.forEach(function (b, i) { chain[i] = /L$/.test(b.name) && /^(arm|fore)/.test(b.name) ? -1 : /R$/.test(b.name) && /^(arm|fore)/.test(b.name) ? 1 : 0; });
+    var seg = {}; R.segs.forEach(function (S) { seg[S[0]] = S; });
+    for (var t = 0; t < ix.length; t += 3) {
+      var a = chain[SI[ix[t] * 4]], b = chain[SI[ix[t + 1] * 4]], c = chain[SI[ix[t + 2] * 4]];
+      if (a === b && b === c) continue;
+      var side = a || b || c, S = seg[side]; if (!S) continue;
+      var u = 0, v = 0; for (var q = 0; q < 3; q++) { var p = nxy(ix[t + q]); u += p[0] / 3; v += p[1] / 3; }
+      var dx = (u - S[1]) * k, dy = v - S[2], L = Math.hypot((S[3] - S[1]) * k, S[4] - S[2]);
+      if (Math.hypot(dx, dy) > L * 0.45) { ix[t + 1] = ix[t]; ix[t + 2] = ix[t]; }
+    }
+    g.index.needsUpdate = true;
+  }
+
+  /**
+   * Lengan kapsul: tentukan titik mana yang BENAR-BENAR bagian lengan.
+   * Kapsul 2D (dilihat dari depan) juga menyentuh paha, tas, tali, ujung baju di dekat tangan; dulu ikut
+   * terseret saat lengan diangkat -> "tali wayang". Sekarang titik di zona lengan hanya diterima bila:
+   *  - potongan mesh-nya sebagian besar (>= 60%) memang di zona lengan (mis. tangan/sarung tangan terpisah), atau
+   *  - menyambung lewat permukaan mesh (tanpa keluar zona) ke daerah tangan / inti lengan.
+   * Hasil: Int8Array per titik: -1 lengan kiri, 1 lengan kanan, 0 bukan lengan.
+   */
+  function armMask(geo, n, nxy, C) {
+    var pa = geo.attributes.position.array, ix = geo.index.array, R = C.capRef, k = R.aspect, cap = R.cap;
+    // titik di posisi sama (sambungan tekstur) disatukan
+    var key = new Map(), wid = new Int32Array(n), nw = 0;
+    for (var i = 0; i < n; i++) {
+      var h = Math.round(pa[i * 3] * 1e4) + ',' + Math.round(pa[i * 3 + 1] * 1e4) + ',' + Math.round(pa[i * 3 + 2] * 1e4);
+      var g = key.get(h); if (g === undefined) { g = nw++; key.set(h, g); } wid[i] = g;
+    }
+    key = null;
+    // tetangga (CSR) + komponen (union-find)
+    var deg = new Int32Array(nw + 1), T3 = ix.length / 3, par = new Int32Array(nw);
+    for (var q = 0; q < nw; q++) par[q] = q;
+    function f(x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+    for (var t = 0; t < T3; t++) {
+      var a = wid[ix[t * 3]], b = wid[ix[t * 3 + 1]], c = wid[ix[t * 3 + 2]];
+      deg[a] += 2; deg[b] += 2; deg[c] += 2;
+      var ra = f(a), rb = f(b), rc = f(c); if (ra !== rb) par[ra] = rb; rb = f(b); if (rc !== rb) par[rc] = rb;
+    }
+    var st = new Int32Array(nw + 1); for (var j = 0; j < nw; j++) st[j + 1] = st[j] + deg[j];
+    var adj = new Int32Array(st[nw]), fill = st.slice(0, nw);
+    for (var t2 = 0; t2 < T3; t2++) {
+      var A = wid[ix[t2 * 3]], B = wid[ix[t2 * 3 + 1]], D = wid[ix[t2 * 3 + 2]];
+      adj[fill[A]++] = B; adj[fill[A]++] = D; adj[fill[B]++] = A; adj[fill[B]++] = D; adj[fill[D]++] = A; adj[fill[D]++] = B;
+    }
+    // zona & sisi tiap titik gabungan
+    var zone = new Int8Array(nw), wu = new Float32Array(nw), wv = new Float32Array(nw);
+    for (var i2 = 0; i2 < n; i2++) { var c2 = nxy(i2); wu[wid[i2]] = c2[0]; wv[wid[i2]] = c2[1]; }
+    var compN = new Map(), compIn = new Map();
+    for (var w = 0; w < nw; w++) {
+      zone[w] = wv[w] >= C.headBottom ? C.arm(wu[w], wv[w]) : 0;
+      var r = f(w); compN.set(r, (compN.get(r) || 0) + 1);
+      if (zone[w]) { var kk = r + (zone[w] < 0 ? ':L' : ':R'); compIn.set(kk, (compIn.get(kk) || 0) + 1); }
+    }
+    var ok = new Int8Array(nw), queue = new Int32Array(nw), qh = 0, qt = 0, wholeC = new Map();
+    R.segs.forEach(function (S) {
+      var side = S[0], hx = S[3] * k, hy = S[4], tag = side < 0 ? ':L' : ':R', hasHand = new Set(), near = new Uint8Array(nw);
+      for (var w1 = 0; w1 < nw; w1++) {
+        var z1 = zone[w1]; if (!z1 || (z1 < 0 ? -1 : 1) !== side) continue;
+        var dx = wu[w1] * k - hx, dy = wv[w1] - hy;
+        if (Math.sqrt(dx * dx + dy * dy) < cap * 0.6) { near[w1] = 1; hasHand.add(f(w1)); }
+      }
+      for (var w2 = 0; w2 < nw; w2++) {
+        var z = zone[w2]; if (!z || (z < 0 ? -1 : 1) !== side) continue;
+        var r2 = f(w2), frac = (compIn.get(r2 + tag) || 0) / compN.get(r2);
+        // benih: potongan yang memang lengan (>=60% di zona), daerah tangan, atau inti lengan pada mesh
+        // yang juga memuat tangan (model satu mesh). Tas/tali/badan yang hanya "kebetulan menimpa" tidak.
+        // mesh menyatu (hasil AI): di ketinggian kaki, bagian yang lebih ke dalam dari sisi dalam tangan = paha/pinggul
+        if (frac < 0.6 && wv[w2] > C.legTop && Math.abs(wu[w2] - 0.5) * k < Math.abs(S[3] - 0.5) * k - cap * 0.6) continue;
+        if (frac >= 0.6 || near[w2] || (z === side && hasHand.has(r2))) { ok[w2] = side; queue[qt++] = w2; }
+        // potongan lengan terpisah (lengan baju, sarung tangan): SELURUHNYA ikut lengan, termasuk ujungnya
+        // yang sedikit keluar zona -> tidak ada "sayap" kain yang melar ke badan
+        if (frac >= 0.6) wholeC.set(r2, side);
+      }
+      // sebar lewat permukaan mesh, tetap di dalam zona lengan sisi ini
+      while (qh < qt) {
+        var u = queue[qh++];
+        for (var e = st[u]; e < st[u + 1]; e++) {
+          var v = adj[e]; if (ok[v]) continue;
+          var zv = zone[v]; if (!zv || (zv < 0 ? -1 : 1) !== side) continue;
+          if (wv[v] > C.legTop && Math.abs(wu[v] - 0.5) * k < Math.abs(S[3] - 0.5) * k - cap * 0.6) continue;
+          ok[v] = side; queue[qt++] = v;
+        }
+      }
+      qh = qt = 0;
+    });
+    var out = new Int8Array(n);
+    for (var i3 = 0; i3 < n; i3++) { var wc = wholeC.get(f(wid[i3])); out[i3] = wc ? wc * 3 : ok[wid[i3]]; }
+    return out;
+  }
+
   // Gerakan yang dikirim untuk karakter lain dipetakan ke gerakan robot
   var ALIAS = { run: 'walk', hug: 'love', shy: 'nod', rose: 'love', selfie: 'wave', thumb: 'nod', pout: 'sad', look: 'idle', trot: 'walk' };
 
@@ -296,23 +397,32 @@
 
     // ---- kulit lentur: tulang di tiap sendi (+ siku & lutut otomatis) ----
     var pos = geo.attributes.position.array, nV = pos.length / 3;
-    function nxy(i) { return [(pos[i * 3] - mn.x) / Wd, (mx.y - pos[i * 3 + 1]) / Hd, 0]; }
+    function nxy(i) { return [(pos[i * 3] - mn.x) / Wd, (mx.y - pos[i * 3 + 1]) / Hd, i]; }
     var JO = {};
     Object.keys(C.joints).forEach(function (k) { JO[k] = P(C.joints[k][0], C.joints[k][1]); });
+    var armOK = C.capRef && C.capRef.segs ? armMask(geo, nV, nxy, C) : null;
+    function armAt(nx, ny, i) {
+      if (armOK && i != null && (armOK[i] === 3 || armOK[i] === -3)) return armOK[i] / 3; // potongan lengan utuh
+      var a = C.arm(nx, ny);
+      if (!a) return 0;
+      var s = a < 0 ? -1 : 1;
+      if (armOK && i != null && armOK[i] !== s) return 0; // titik ini bukan bagian lengan (paha, tas, tali...)
+      return s;
+    }
     // ujung lengan (untuk siku) & ujung kaki (untuk lutut)
     var armEnd = { L: C.headBottom, R: C.headBottom };
-    for (var i0 = 0; i0 < nV; i0++) { var q = nxy(i0), ar = q[1] >= C.headBottom ? C.arm(q[0], q[1]) : 0; if (ar < 0 && q[1] > armEnd.L) armEnd.L = q[1]; if (ar > 0 && q[1] > armEnd.R) armEnd.R = q[1]; }
+    for (var i0 = 0; i0 < nV; i0++) { var q = nxy(i0), ar = q[1] >= C.headBottom ? armAt(q[0], q[1], i0) : 0; if (ar < 0 && q[1] > armEnd.L) armEnd.L = q[1]; if (ar > 0 && q[1] > armEnd.R) armEnd.R = q[1]; }
     var elbowV = { L: (C.joints.armL[1] + armEnd.L) / 2, R: (C.joints.armR[1] + armEnd.R) / 2 }, elbowX = { L: 0, R: 0 }, ec = { L: 0, R: 0 };
     for (var i1 = 0; i1 < nV; i1++) {
-      var q1 = nxy(i1); if (q1[1] < C.headBottom) continue; var a1 = C.arm(q1[0], q1[1]);
+      var q1 = nxy(i1); if (q1[1] < C.headBottom) continue; var a1 = armAt(q1[0], q1[1], i1);
       if (a1 < 0 && Math.abs(q1[1] - elbowV.L) < 0.03) { elbowX.L += q1[0]; ec.L++; }
       if (a1 > 0 && Math.abs(q1[1] - elbowV.R) < 0.03) { elbowX.R += q1[0]; ec.R++; }
     }
     elbowX.L = ec.L ? elbowX.L / ec.L : C.joints.armL[0]; elbowX.R = ec.R ? elbowX.R / ec.R : C.joints.armR[0];
     var kneeV = C.legTop + (1 - C.legTop) * 0.5;
-    function hard(nx, ny) {
+    function hard(nx, ny, vi) {
       if (ny < C.headBottom) return 'head';
-      var arm = C.arm(nx, ny);
+      var arm = armAt(nx, ny, vi);
       if (arm < 0) return ny > elbowV.L ? 'foreL' : 'armL';
       if (arm > 0) return ny > elbowV.R ? 'foreR' : 'armR';
       if (ny > C.legTop) return nx < 0.5 ? (ny > kneeV ? 'shinL' : 'legL') : (ny > kneeV ? 'shinR' : 'legR');
@@ -331,6 +441,7 @@
     ];
     var debug = global.YFParted && global.YFParted.debugColors;
     var sk = skin(geo, mats, triMat, defs, hard, nxy, { blend: C.blend == null ? 0.03 : C.blend, debugColors: debug ? { head: 0xff5c8a, torso: 0x4da3ff, armL: 0xffc83d, foreL: 0xffc83d, armR: 0x39d98a, foreR: 0x39d98a, legL: 0xb266ff, shinL: 0xb266ff, legR: 0xff8a3d, shinR: 0xff8a3d, base: 0x4da3ff } : null });
+    if (armOK) cutArmSeams(sk.mesh.geometry, sk.list, C, nxy);
     var root = new T.Group(), body = new T.Group(); root.add(body); body.add(sk.mesh);
     var G = sk.bones;
     JO.base = new T.Vector3();
