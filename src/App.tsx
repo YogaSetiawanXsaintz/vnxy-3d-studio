@@ -470,7 +470,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><Box size={23} /></div><div><b>VNXY<span>TECH</span></b><small>3D STUDIO</small></div><button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button></div>
       <div className="side-label">WORKSPACE</div>
       {nav.map(([n, I]) => <button key={n} className={'nav ' + (page === n ? 'active' : '')} onClick={() => { setPage(n); setMobileOpen(false); }}><I size={18} />{n}{n === 'Animation Studio' && <small className="locked">SOON</small>}</button>)}
-      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.12.2</small></div>
+      <div className="side-bottom"><div className="engine-dot"><i /> LOCAL WORKSPACE</div><small>VNXY 3D STUDIO · v1.13</small></div>
     </aside>
     {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
     {rigJob && <RigMarkers prep={rigJob.prep} animName={rigJob.src.name} busy={rigBusy} onCancel={() => { setRigJob(null); setNotice('Penambahan animasi dibatalkan.'); }} onFlip={flipRig} onConfirm={confirmRig} />}
@@ -588,7 +588,7 @@ export default function App() {
         {page === 'Rigging Studio' && <>
           <div className="rig-tabs" role="tablist" aria-label="Jenis rig">
             <button role="tab" aria-selected={rigMode === 'gift'} className={rigMode === 'gift' ? 'on' : ''} onClick={() => setRigMode('gift')}><b>🎁 Rig gift (Your Friends)</b><small>Bentuk tubuh & gerakan untuk Panel Gift dan aplikasi</small></button>
-            <button role="tab" aria-selected={rigMode === 'bone'} className={rigMode === 'bone' ? 'on' : ''} onClick={() => { setRigMode('bone'); if (!boneId) setBoneId(aiModel?.projectId ?? selected?.id ?? ''); }}><b>🦴 Rig tulang (Mixamo · GLB)</b><small>27 tulang, uji pose, unduh GLB ber-rig</small></button>
+            <button role="tab" aria-selected={rigMode === 'bone'} className={rigMode === 'bone' ? 'on' : ''} onClick={() => { setRigMode('bone'); if (!boneId) setBoneId(aiModel?.projectId ?? selected?.id ?? ''); }}><b>🦴 Rig tulang (manusia · hewan · GLB)</b><small>Mixamo untuk manusia, 4 kaki + ekor untuk hewan, unduh GLB ber-rig</small></button>
           </div>
           {rigMode === 'gift' && <section className="panel rig-panel"><iframe title="Rigging Studio" className="rig-frame" style={rigFrameH ? { height: rigFrameH } : undefined} src={'/rigging-studio/' + ((aiModel?.projectId ?? selected?.id) ? '?id=' + encodeURIComponent((aiModel?.projectId ?? selected?.id)!) : '')} /></section>}
           {rigMode === 'bone' && <section className="panel bone-panel">
@@ -599,11 +599,13 @@ export default function App() {
                 {projects.filter((p) => p.hasModel).map((p) => <option key={p.id} value={p.id}>{p.name}{p.hasTexture ? ' 🎨' : ''}</option>)}
               </select>
             </div>
-            <BoneRig model={boneModel} name={projects.find((p) => p.id === boneId)?.name || 'karakter'} onOpenInViewer={(glb) => {
+            <BoneRig model={boneModel} name={projects.find((p) => p.id === boneId)?.name || 'karakter'} onOpenInViewer={(glb, kind) => {
               const p = projects.find((x) => x.id === boneId);
               showModel(boneId, glb, baseName(p?.name || 'karakter') + '-rig.glb', true);
               setPage('3D Viewer');
-              setNotice('Model ber-rig (27 tulang Mixamo) dibuka. Pakai "Tambah animasi…" untuk menambah gerakan dari Mixamo, lalu Download GLB.');
+              setNotice(kind === 'animal'
+                ? 'Hewan ber-rig (28 tulang) dibuka dengan 4 animasi: Jalan, Kibas ekor, Menoleh, Napas. Pilih animasinya di viewer, lalu Download GLB.'
+                : 'Model ber-rig (27 tulang Mixamo) dibuka. Pakai "Tambah animasi…" untuk menambah gerakan dari Mixamo, lalu Download GLB.');
             }} />
           </section>}
         </>}
