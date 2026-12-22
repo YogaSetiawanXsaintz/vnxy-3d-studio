@@ -592,6 +592,100 @@ function segDist(px: number, py: number, pz: number, a: THREE.Vector3, b: THREE.
 
 type Seg = { bone: number; a: THREE.Vector3; b: THREE.Vector3; r: number; name: string };
 
+/**
+ * Surface (geodesic) distance from every bone to every vertex: multi-source Dijkstra over the mesh edges,
+ * starting at the vertices that lie well inside each bone's reach. Vertices that share a position
+ * (UV seams, several parts) are one node. Search stops at a few bone thicknesses.
+ * Returns null for meshes too large to do quickly.
+ */
+function surfaceDistances(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: number, y: number) => boolean) {
+  let total = 0;
+  for (const part of prep.parts) total += part.geo.getAttribute('position').count;
+  if (total > 900000) return null;
+  const H = prep.box.max.y - prep.box.min.y || 1;
+  const q = 1e-5 * H;
+  const node = new Int32Array(total), keyMap = new Map<string, number>();
+  const nx: number[] = [], ny: number[] = [], nz: number[] = [];
+  let off = 0;
+  for (const part of prep.parts) {
+    const pos = part.geo.getAttribute('position');
+    for (let v = 0; v < pos.count; v++) {
+      const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
+      const k = Math.round(x / q) + ',' + Math.round(y / q) + ',' + Math.round(z / q);
+      let id = keyMap.get(k);
+      if (id === undefined) { id = nx.length; keyMap.set(k, id); nx.push(x); ny.push(y); nz.push(z); }
+      node[off + v] = id;
+    }
+    off += pos.count;
+  }
+  const N = nx.length;
+  // edges (CSR)
+  const deg = new Int32Array(N + 1), pairs: number[] = [];
+  off = 0;
+  for (const part of prep.parts) {
+    const pos = part.geo.getAttribute('position'), idx = part.geo.index;
+    const n = idx ? idx.count : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const a = node[off + (idx ? idx.getX(t) : t)], b = node[off + (idx ? idx.getX(t + 1) : t + 1)], c = node[off + (idx ? idx.getX(t + 2) : t + 2)];
+      pairs.push(a, b, b, c, c, a);
+    }
+    off += pos.count;
+  }
+  for (let i = 0; i < pairs.length; i += 2) { deg[pairs[i] + 1]++; deg[pairs[i + 1] + 1]++; }
+  for (let i = 0; i < N; i++) deg[i + 1] += deg[i];
+  const fill = deg.slice(0, N), adj = new Int32Array(deg[N]), len = new Float32Array(deg[N]);
+  for (let i = 0; i < pairs.length; i += 2) {
+    const a = pairs[i], b = pairs[i + 1];
+    const l = Math.hypot(nx[a] - nx[b], ny[a] - ny[b], nz[a] - nz[b]);
+    adj[fill[a]] = b; len[fill[a]++] = l; adj[fill[b]] = a; len[fill[b]++] = l;
+  }
+  const reached = new Uint8Array(N);
+  const dist: Float32Array[] = [];
+  // binary heap of (dist, node)
+  let hd = new Float32Array(1024), hn = new Int32Array(1024), hs = 0;
+  const push = (d: number, v: number) => {
+    if (hs === hd.length) { const d2 = new Float32Array(hs * 2), n2 = new Int32Array(hs * 2); d2.set(hd); n2.set(hn); hd = d2; hn = n2; }
+    let i = hs++;
+    while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= d) break; hd[i] = hd[p]; hn[i] = hn[p]; i = p; }
+    hd[i] = d; hn[i] = v;
+  };
+  const pop = () => {
+    const v = hn[0]; const d = hd[--hs], n = hn[hs];
+    let i = 0;
+    for (;;) { let c = 2 * i + 1; if (c >= hs) break; if (c + 1 < hs && hd[c + 1] < hd[c]) c++; if (hd[c] >= d) break; hd[i] = hd[c]; hn[i] = hn[c]; i = c; }
+    hd[i] = d; hn[i] = n;
+    return v;
+  };
+  for (let s = 0; s < segs.length; s++) {
+    const D = new Float32Array(N).fill(Infinity), sg = segs[s], cap = sg.r * 4;
+    hs = 0;
+    for (let v = 0; v < N; v++) {
+      if (!allowed(s, nx[v], ny[v])) continue;
+      const d = segDist(nx[v], ny[v], nz[v], sg.a, sg.b);
+      if (d < sg.r * 0.6) { D[v] = d; push(d, v); }
+    }
+    if (!hs) { dist.push(D); continue; } // no seed: this bone falls back to straight distance (see caller)
+    while (hs) {
+      const d0 = hd[0], v = pop();
+      if (d0 > D[v]) continue;
+      reached[v] = 1;
+      for (let e = deg[v]; e < deg[v + 1]; e++) {
+        const w = adj[e], d = d0 + len[e];
+        if (d < D[w] && d < cap && allowed(s, nx[w], ny[w])) { D[w] = d; push(d, w); }
+      }
+    }
+    dist.push(D);
+  }
+  // bones without seeds: mark as "not geodesic" by using straight distance for every node
+  for (let s = 0; s < segs.length; s++) {
+    const D = dist[s];
+    let any = false;
+    for (let v = 0; v < N && !any; v++) if (D[v] < Infinity) any = true;
+    if (!any) for (let v = 0; v < N; v++) D[v] = segDist(nx[v], ny[v], nz[v], segs[s].a, segs[s].b);
+  }
+  return { node, dist, reached };
+}
+
 function skinWeights(prep: ModelPrep, J: Record<string, THREE.Vector3>, boneIndex: Map<string, number>, m: Markers) {
   const H = prep.box.max.y - prep.box.min.y;
   const tail: Record<string, string> = {
@@ -637,19 +731,32 @@ function skinWeights(prep: ModelPrep, J: Record<string, THREE.Vector3>, boneInde
     });
   }
 
+  // Distance ALONG the surface from each bone (not straight through the air): a hand resting on the thigh
+  // or an arm hanging against the body is close to the leg/chest in space, but far along the mesh, so it
+  // no longer gets their weight and does not tear when the arm or leg moves.
+  const geo = surfaceDistances(prep, segs, allowed);
   const dn = new Float32Array(segs.length);
+  let vBase = 0;
   return prep.parts.map((part) => {
     const pos = part.geo.getAttribute('position');
+    const base = vBase; vBase += pos.count;
     const idx = new Uint16Array(pos.count * 4), wts = new Float32Array(pos.count * 4);
     const order = new Array(segs.length).fill(0).map((_, i) => i);
     for (let v = 0; v < pos.count; v++) {
       const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
-      for (let s = 0; s < segs.length; s++) dn[s] = allowed(s, x, y) ? segDist(x, y, z, segs[s].a, segs[s].b) / segs[s].r : 1e9;
+      for (let s = 0; s < segs.length; s++) {
+        if (!allowed(s, x, y)) { dn[s] = 1e9; continue; }
+        const g = geo ? geo.dist[s][geo.node[base + v]] : Infinity;
+        // straight distance decides the blend; the surface distance only rules out bones that are far away
+        // along the mesh (they would drag this part along when they move)
+        const e = segDist(x, y, z, segs[s].a, segs[s].b) / segs[s].r;
+        dn[s] = g < Infinity || !geo || !geo.reached[geo.node[base + v]] ? e : 1e9;
+      }
       order.sort((a, b) => dn[a] - dn[b]);
       const d0 = dn[order[0]];
       let sum = 0;
       for (let k = 0; k < 4; k++) {
-        const w = dn[order[k]] > 1e8 ? 0 : Math.exp(-(dn[order[k]] - d0) / 0.22);
+        const w = dn[order[k]] >= 1e8 ? 0 : Math.exp(-(dn[order[k]] - d0) / 0.22);
         idx[v * 4 + k] = segs[order[k]].bone; wts[v * 4 + k] = w; sum += w;
       }
       for (let k = 0; k < 4; k++) wts[v * 4 + k] = wts[v * 4 + k] / sum < 0.01 ? 0 : wts[v * 4 + k] / sum;

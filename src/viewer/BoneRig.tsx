@@ -37,25 +37,29 @@ function rotateWorld(bone: THREE.Bone, rest: THREE.Quaternion, axis: THREE.Vecto
 }
 
 /** Triangles whose longest edge got more than 2.5× longer than at rest: skin pulled like a string. */
-function countStretched(rig: BuiltRig): { bad: number; total: number } {
+type Stretch = { bad: number; total: number; marks: { mesh: THREE.SkinnedMesh; pos: Float32Array }[] };
+/** Triangles whose longest edge grew a lot in the current pose (torn / stretched skin), with their posed corners. */
+function countStretched(rig: BuiltRig): Stretch {
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   let bad = 0, total = 0;
+  const marks: Stretch['marks'] = [];
   for (const m of rig.meshes) {
     const g = m.geometry, pos = g.getAttribute('position'), idx = g.index;
     const n = idx ? idx.count / 3 : pos.count / 3;
-    const step = Math.max(1, Math.floor(n / 40000));
-    const posed = (i: number, v: THREE.Vector3) => m.getVertexPosition(i, v);
+    const step = Math.max(1, Math.floor(n / 250000));
+    const out: number[] = [];
     for (let t = 0; t < n; t += step) {
       const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
       a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
       const rest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
-      posed(i0, a); posed(i1, b); posed(i2, c);
+      m.getVertexPosition(i0, a); m.getVertexPosition(i1, b); m.getVertexPosition(i2, c);
       const now = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
       total++;
-      if (rest > 0 && now > rest * 2.5 && now - rest > 0.01) bad++;
+      if (rest > 0 && now > rest * 2.5 && now - rest > 0.01) { bad++; out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z); }
     }
+    if (out.length) marks.push({ mesh: m, pos: new Float32Array(out) });
   }
-  return { bad, total };
+  return { bad, total, marks };
 }
 
 /** Rigging Studio, mode "Rig tulang": Mixamo skeleton + skinning, pose test, GLB export. */
@@ -66,11 +70,12 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
   const [markers, setMarkers] = useState<Markers | undefined>();
   const [pose, setPose] = useState<Pose>(REST);
   const [showBones, setShowBones] = useState(true);
-  const [check, setCheck] = useState<{ bad: number; total: number } | null>(null);
+  const [check, setCheck] = useState<Stretch | null>(null);
+  const [showMarks, setShowMarks] = useState(true);
   const [busy, setBusy] = useState(false);
   const [rev, setRev] = useState(0); // bumps when a new skeleton is built
   const mount = useRef<HTMLDivElement>(null);
-  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; helper?: THREE.SkeletonHelper; rig?: BuiltRig; rest?: Map<THREE.Bone, THREE.Quaternion>; raf: number } | null>(null);
+  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; helper?: THREE.SkeletonHelper; marks?: THREE.Mesh[]; rig?: BuiltRig; rest?: Map<THREE.Bone, THREE.Quaternion>; raf: number } | null>(null);
 
   // 1. load the character
   useEffect(() => {
@@ -171,7 +176,28 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
       t.rig.root.updateMatrixWorld(true);
     }
   };
-  useEffect(() => { applyPose(pose); setCheck(null); const h = setTimeout(() => { if (three.current?.rig) setCheck(countStretched(three.current.rig)); }, 350); return () => clearTimeout(h); }, [pose, rev]);
+  const clearMarks = () => {
+    const t = three.current;
+    t?.marks?.forEach((mk) => { mk.parent?.remove(mk); mk.geometry.dispose(); (mk.material as THREE.Material).dispose(); });
+    if (t) t.marks = [];
+  };
+  useEffect(() => {
+    applyPose(pose); setCheck(null); clearMarks();
+    const h = setTimeout(() => { if (three.current?.rig) setCheck(countStretched(three.current.rig)); }, 350);
+    return () => clearTimeout(h);
+  }, [pose, rev]);
+  // stretched triangles are drawn in red on top of the model, so you can see WHERE the skin tears
+  useEffect(() => {
+    const t = three.current;
+    clearMarks();
+    if (!t || !check || !showMarks) return;
+    t.marks = check.marks.map(({ mesh, pos }) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mk = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff3355, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      mk.renderOrder = 2; mk.frustumCulled = false; mesh.add(mk);
+      return mk;
+    });
+  }, [check, showMarks]);
 
   const exportBlob = async () => {
     const t = three.current;
@@ -179,8 +205,10 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
     t.rest.forEach((q, b) => b.quaternion.copy(q));
     t.rig.root.updateMatrixWorld(true);
     t.scene.remove(t.rig.root);
+    const marks = (t.marks ?? []).map((mk) => [mk, mk.parent] as const);
+    marks.forEach(([mk]) => mk.parent?.remove(mk)); // the red marks are not part of the model
     try { return await exportRig(t.rig.root); }
-    finally { t.scene.add(t.rig.root); applyPose(pose); }
+    finally { marks.forEach(([mk, par]) => par?.add(mk)); t.scene.add(t.rig.root); applyPose(pose); }
   };
   const download = async () => {
     setBusy(true);
@@ -212,9 +240,17 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
         <div className={'bone-check ' + (check ? (check.bad === 0 ? 'ok' : 'bad') : '')}>
           {!check ? <><Loader2 size={14} className="spin" /> Memeriksa kulit…</>
             : check.bad === 0 ? <><Check size={14} /> Tidak ada bagian yang tertarik di pose ini.</>
-              : <>⚠ {check.bad} bagian kecil tertarik di pose ini. Geser titik sendi lagi (siku/bahu/lutut) lalu pasang ulang.</>}
+              : (() => {
+                const pct = (check.bad / Math.max(1, check.total)) * 100, p = pct < 0.1 ? '<0,1' : pct.toFixed(1).replace('.', ',');
+                return pct < 1
+                  ? <>⚠ Sedikit tarikan ({p}% permukaan, ditandai merah). Wajar di ketiak/pangkal paha pada pose ekstrem — biasanya tidak terlihat saat animasi.</>
+                  : pct < 4
+                    ? <>⚠ Ada tarikan ({p}% permukaan, ditandai merah). Merah di ketiak/pangkal paha = wajar bila lengan/kaki menempel ke badan. Merah di kepala, tangan atau benda lain = geser titik sendi terdekat lalu pasang ulang.</>
+                    : <>⚠ Banyak tarikan ({p}% permukaan, ditandai merah). Pose ini terlalu ekstrem untuk bentuk model, atau titik sendi meleset — cek bahu/siku/lutut, lalu pasang ulang.</>;
+              })()}
         </div>
         <label className="rig-check"><input type="checkbox" checked={showBones} onChange={(e) => setShowBones(e.target.checked)} /> Tampilkan tulang</label>
+        <label className="rig-check"><input type="checkbox" checked={showMarks} onChange={(e) => setShowMarks(e.target.checked)} /> Tandai bagian tertarik (merah)</label>
         <span className="step" style={{ marginTop: 10 }}>3 · EKSPOR</span>
         <button className="primary" onClick={open} disabled={busy}>{busy ? <Loader2 size={15} className="spin" /> : <Play size={15} />} Buka di 3D Viewer</button>
         <div className="chips-row">
