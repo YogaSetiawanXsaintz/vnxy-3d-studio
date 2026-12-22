@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Bone, Check, Download, Loader2, Play, RotateCcw } from 'lucide-react';
+import { Bone, Check, Download, Loader2, Pause, Play, RotateCcw } from 'lucide-react';
 import { buildRig, exportRig, inspectCharacter, type BuiltRig, type Markers, type ModelPrep } from '../ai/animRig';
 import RigMarkers from './RigMarkers';
+import AnimalMarkers from './AnimalMarkers';
+import { buildAnimalRig, type AnimalMarkers as AnimalM } from '../ai/animalRig';
 
 type Props = {
   /** The character to rig (coloured GLB if there is one). */
   model: Blob | null;
   name: string;
   /** Open the rigged result in the 3D Viewer (where "Tambah animasi…" adds Mixamo moves). */
-  onOpenInViewer: (glb: Blob) => void;
+  onOpenInViewer: (glb: Blob, kind: 'human' | 'animal') => void;
 };
 
 type Pose = { arm: number; elbow: number; knee: number; head: number };
@@ -74,13 +76,17 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
   const [showMarks, setShowMarks] = useState(true);
   const [busy, setBusy] = useState(false);
   const [rev, setRev] = useState(0); // bumps when a new skeleton is built
+  const [kind, setKind] = useState<'human' | 'animal'>('human');
+  const [animalM, setAnimalM] = useState<AnimalM | undefined>();
+  const [clipName, setClipName] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
-  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; helper?: THREE.SkeletonHelper; marks?: THREE.Mesh[]; rig?: BuiltRig; rest?: Map<THREE.Bone, THREE.Quaternion>; raf: number } | null>(null);
+  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; helper?: THREE.SkeletonHelper; marks?: THREE.Mesh[]; rig?: BuiltRig; clips?: THREE.AnimationClip[]; mixer?: THREE.AnimationMixer; clock?: THREE.Clock; action?: THREE.AnimationAction | null; rest?: Map<THREE.Bone, THREE.Quaternion>; restPos?: Map<THREE.Bone, THREE.Vector3>; raf: number } | null>(null);
 
   // 1. load the character
   useEffect(() => {
     let alive = true;
-    setPrep(null); setMarkers(undefined); setCheck(null); setPose(REST);
+    setPrep(null); setMarkers(undefined); setAnimalM(undefined); setCheck(null); setPose(REST); setClipName(null); setPlaying(false);
     if (!model) { setState('idle'); return; }
     setState('loading'); setMsg('Memuat karakter dan menebak titik sendi…');
     inspectCharacter(model).then((r) => {
@@ -94,7 +100,7 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
   const flip = async () => {
     if (!model || !prep) return;
     setBusy(true);
-    try { const r = await inspectCharacter(model, !prep.flipped); if (r.kind === 'mesh') { setPrep(r.prep); setMarkers(undefined); } } finally { setBusy(false); }
+    try { const r = await inspectCharacter(model, !prep.flipped); if (r.kind === 'mesh') { setPrep(r.prep); setMarkers(undefined); setAnimalM(undefined); } } finally { setBusy(false); }
   };
 
   // 2. build the skeleton from the markers and show it
@@ -105,13 +111,26 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
       try {
         const rig = buildRig(prep, m);
         setupScene(rig);
-        setPose(REST); setCheck(null); setState('pose'); setRev((r) => r + 1);
+        setPose(REST); setCheck(null); setClipName(null); setPlaying(false); setState('pose'); setRev((r) => r + 1);
       } catch (e) { setState('error'); setMsg('Gagal memasang tulang: ' + ((e as Error)?.message || e)); }
       setBusy(false);
     }, 30);
   };
 
-  const setupScene = (rig: BuiltRig) => {
+  const buildAnimal = (m: AnimalM) => {
+    if (!prep) return;
+    setAnimalM(m); setBusy(true);
+    setTimeout(() => {
+      try {
+        const rig = buildAnimalRig(prep, m);
+        setupScene(rig, rig.clips);
+        setCheck(null); setState('pose'); setClipName(null); setPlaying(false); setRev((r) => r + 1);
+      } catch (e) { setState('error'); setMsg('Gagal memasang tulang hewan: ' + ((e as Error)?.message || e)); }
+      setBusy(false);
+    }, 30);
+  };
+
+  const setupScene = (rig: BuiltRig, clips: THREE.AnimationClip[] = []) => {
     teardown();
     const el = mount.current;
     if (!el) return;
@@ -127,7 +146,8 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
     const box = new THREE.Box3().setFromObject(rig.root), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
     const dist = size.y / (2 * Math.tan(THREE.MathUtils.degToRad(35 / 2))) * 1.35;
-    camera.position.set(c.x + dist * 0.35, c.y + size.y * 0.08, c.z + dist);
+    if (clips.length) { const dd = Math.max(size.y, size.z) / (2 * Math.tan(THREE.MathUtils.degToRad(35 / 2))) * 1.25; camera.position.set(c.x - dd * 0.85, c.y + size.y * 0.15, c.z + dd * 0.55); }
+    else camera.position.set(c.x + dist * 0.35, c.y + size.y * 0.08, c.z + dist);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(c); controls.update();
     const helper = new THREE.SkeletonHelper(rig.root);
@@ -137,11 +157,14 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
     scene.add(helper);
     const rest = new Map<THREE.Bone, THREE.Quaternion>();
     rig.bones.forEach((b) => rest.set(b, b.quaternion.clone()));
+    const restPos = new Map<THREE.Bone, THREE.Vector3>();
+    rig.bones.forEach((b) => restPos.set(b, b.position.clone()));
     let lw = -1, lh = -1;
     const resize = () => { const w = el.clientWidth, h = el.clientHeight; if (w === lw && h === lh) return; lw = w; lh = h; if (!w || !h) return; renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; camera.aspect = w / h; camera.updateProjectionMatrix(); };
     resize();
-    const loop = () => { if (!three.current) return; resize(); renderer.render(scene, camera); three.current.raf = requestAnimationFrame(loop); };
-    three.current = { renderer, scene, camera, controls, helper, rig, rest, raf: 0 };
+    const mixer = new THREE.AnimationMixer(rig.root), clock = new THREE.Clock();
+    const loop = () => { const t = three.current; if (!t) return; const dt = clock.getDelta(); if (t.action && !t.action.paused) { mixer.update(dt); } resize(); renderer.render(scene, camera); t.raf = requestAnimationFrame(loop); };
+    three.current = { renderer, scene, camera, controls, helper, rig, rest, restPos, raf: 0, clips, mixer, clock, action: null };
     loop();
   };
   const teardown = () => {
@@ -182,6 +205,12 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
     if (t) t.marks = [];
   };
   useEffect(() => {
+    if (kind === 'animal') {
+      if (three.current?.action) return;
+      setCheck(null); clearMarks();
+      const h = setTimeout(() => { if (three.current?.rig) setCheck(countStretched(three.current.rig)); }, 350);
+      return () => clearTimeout(h);
+    }
     applyPose(pose); setCheck(null); clearMarks();
     const h = setTimeout(() => { if (three.current?.rig) setCheck(countStretched(three.current.rig)); }, 350);
     return () => clearTimeout(h);
@@ -199,16 +228,44 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
     });
   }, [check, showMarks]);
 
+  // animal: play a ready-made animation; pausing shows the stretch check for that moment
+  const playClip = (n: string | null) => {
+    const t = three.current;
+    if (!t?.mixer || !t.rest) return;
+    t.mixer.stopAllAction(); t.action = null;
+    t.rest.forEach((q, b) => b.quaternion.copy(q));
+    t.restPos?.forEach((p, b) => b.position.copy(p));
+    clearMarks(); setCheck(null);
+    setClipName(n);
+    if (!n) { setPlaying(false); t.rig?.root.updateMatrixWorld(true); setTimeout(() => { if (three.current?.rig) setCheck(countStretched(three.current.rig)); }, 50); return; }
+    const clip = t.clips?.find((c) => c.name === n);
+    if (!clip) return;
+    t.action = t.mixer.clipAction(clip); t.action.reset().play(); t.clock?.getDelta();
+    setPlaying(true);
+  };
+  const togglePause = () => {
+    const t = three.current;
+    if (!t?.action) return;
+    if (t.action.paused) { clearMarks(); setCheck(null); t.action.paused = false; t.clock?.getDelta(); setPlaying(true); }
+    else { t.action.paused = true; setPlaying(false); t.rig?.root.updateMatrixWorld(true); setCheck(countStretched(t.rig!)); }
+  };
+
   const exportBlob = async () => {
     const t = three.current;
     if (!t?.rig || !t.rest) return null;
-    t.rest.forEach((q, b) => b.quaternion.copy(q));
+    const wasAction = t.action, wasTime = t.action?.time ?? 0, wasPaused = t.action?.paused ?? false;
+    t.mixer?.stopAllAction();
+    t.rig.bones.forEach((b) => { const q = t.rest!.get(b), p = t.restPos?.get(b); if (q) b.quaternion.copy(q); if (p) b.position.copy(p); });
     t.rig.root.updateMatrixWorld(true);
     t.scene.remove(t.rig.root);
     const marks = (t.marks ?? []).map((mk) => [mk, mk.parent] as const);
     marks.forEach(([mk]) => mk.parent?.remove(mk)); // the red marks are not part of the model
-    try { return await exportRig(t.rig.root); }
-    finally { marks.forEach(([mk, par]) => par?.add(mk)); t.scene.add(t.rig.root); applyPose(pose); }
+    try { return await exportRig(t.rig.root, t.clips ?? []); }
+    finally {
+      marks.forEach(([mk, par]) => par?.add(mk)); t.scene.add(t.rig.root);
+      if (kind === 'human') applyPose(pose);
+      else if (wasAction) { wasAction.play(); wasAction.time = wasTime; wasAction.paused = wasPaused; t.mixer?.update(0); }
+    }
   };
   const download = async () => {
     setBusy(true);
@@ -220,25 +277,42 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     } finally { setBusy(false); }
   };
-  const open = async () => { setBusy(true); try { const b = await exportBlob(); if (b) onOpenInViewer(b); } finally { setBusy(false); } };
+  const open = async () => { setBusy(true); try { const b = await exportBlob(); if (b) onOpenInViewer(b, kind); } finally { setBusy(false); } };
 
   if (!model) return <div className="notice">Pilih karakter di atas dulu (dari My Characters).</div>;
   if (state === 'loading') return <div className="notice"><Loader2 size={16} className="spin" />{msg}</div>;
   if (state === 'error') return <div className="notice">{msg}</div>;
   if (state === 'rigged-already') return <div className="notice">Karakter ini sudah punya kerangka tulang Mixamo. Buka di 3D Viewer lalu pakai "Tambah animasi…".</div>;
 
+  const animal = kind === 'animal';
   return <div className="bone-rig">
-    {state === 'markers' && prep && <RigMarkers inline prep={prep} animName="" step="1 · TITIK SENDI (10 titik)" confirmLabel="Pasang tulang" initial={markers}
+    {state === 'markers' && <div className="chips-row bone-kind" role="radiogroup" aria-label="Jenis karakter">
+      <button role="radio" aria-checked={!animal} className={'import-glb' + (!animal ? ' on' : '')} onClick={() => setKind('human')}>🧍 Manusia / berdiri 2 kaki (Mixamo)</button>
+      <button role="radio" aria-checked={animal} className={'import-glb' + (animal ? ' on' : '')} onClick={() => setKind('animal')}>🦊 Hewan berkaki 4 + ekor</button>
+    </div>}
+    {state === 'markers' && prep && !animal && <RigMarkers inline prep={prep} animName="" step="1 · TITIK SENDI (10 titik)" confirmLabel="Pasang tulang" initial={markers}
       busy={busy} onCancel={() => undefined} onFlip={flip} onConfirm={build} />}
+    {state === 'markers' && prep && animal && <AnimalMarkers prep={prep} busy={busy} initial={animalM} onFlip={flip} onConfirm={buildAnimal} />}
     <div className={'bone-pose' + (state === 'pose' ? '' : ' hide')}>
       <div className="bone-view" ref={mount} aria-label="Pratinjau kerangka tulang (geser untuk memutar)" />
       <div className="bone-side">
-        <span className="step">2 · UJI POSE</span>
-        <div className="chips-row">{PRESETS.map((p) => <button key={p.label} className="import-glb" onClick={() => setPose(p.pose)}>{p.label}</button>)}</div>
-        {SLIDERS.map((s) => <label key={s.k} className="bone-slider">{s.label} <b>{pose[s.k]}°</b>
-          <input type="range" min={s.min} max={s.max} value={pose[s.k]} onChange={(e) => setPose({ ...pose, [s.k]: +e.target.value })} /></label>)}
+        {!animal && <>
+          <span className="step">2 · UJI POSE</span>
+          <div className="chips-row">{PRESETS.map((p) => <button key={p.label} className="import-glb" onClick={() => setPose(p.pose)}>{p.label}</button>)}</div>
+          {SLIDERS.map((s) => <label key={s.k} className="bone-slider">{s.label} <b>{pose[s.k]}°</b>
+            <input type="range" min={s.min} max={s.max} value={pose[s.k]} onChange={(e) => setPose({ ...pose, [s.k]: +e.target.value })} /></label>)}
+        </>}
+        {animal && <>
+          <span className="step">2 · UJI GERAKAN</span>
+          <div className="chips-row">
+            <button className={'import-glb' + (clipName === null ? ' on' : '')} onClick={() => playClip(null)}>Diam</button>
+            {(three.current?.clips ?? []).map((c) => <button key={c.name} className={'import-glb' + (clipName === c.name ? ' on' : '')} onClick={() => playClip(c.name)}>{c.name}</button>)}
+          </div>
+          {clipName && <button className="import-glb" onClick={togglePause}>{playing ? <><Pause size={14} /> Jeda &amp; cek tarikan</> : <><Play size={14} /> Lanjut putar</>}</button>}
+        </>}
         <div className={'bone-check ' + (check ? (check.bad === 0 ? 'ok' : 'bad') : '')}>
-          {!check ? <><Loader2 size={14} className="spin" /> Memeriksa kulit…</>
+          {animal && playing ? <>▶ Sedang diputar. Tekan "Jeda &amp; cek tarikan" untuk memeriksa saat itu.</>
+          : !check ? <><Loader2 size={14} className="spin" /> Memeriksa kulit…</>
             : check.bad === 0 ? <><Check size={14} /> Tidak ada bagian yang tertarik di pose ini.</>
               : (() => {
                 const pct = (check.bad / Math.max(1, check.total)) * 100, p = pct < 0.1 ? '<0,1' : pct.toFixed(1).replace('.', ',');
@@ -257,7 +331,9 @@ export default function BoneRig({ model, name, onOpenInViewer }: Props) {
           <button className="import-glb" onClick={download} disabled={busy}><Download size={14} /> Unduh GLB ber-rig</button>
           <button className="import-glb" onClick={() => { teardown(); setState('markers'); }} disabled={busy}><RotateCcw size={14} /> Ubah titik sendi</button>
         </div>
-        <p className="bone-note"><Bone size={13} /> 27 tulang standar Mixamo. Di 3D Viewer, tombol "Tambah animasi…" bisa menambah gerakan dari Mixamo (GLB/FBX).</p>
+        <p className="bone-note"><Bone size={13} /> {animal
+          ? <>28 tulang hewan (punggung, leher, kepala, 4 ruas ekor, 4 kaki). GLB berisi 4 animasi siap pakai: Jalan, Kibas ekor, Menoleh, Napas. Animasi Mixamo tidak bisa dipakai untuk hewan.</>
+          : <>27 tulang standar Mixamo. Di 3D Viewer, tombol "Tambah animasi…" bisa menambah gerakan dari Mixamo (GLB/FBX).</>}</p>
       </div>
     </div>
   </div>;

@@ -305,6 +305,8 @@ export type ModelPrep = {
 export type ModelCheck = { kind: 'rigged' } | { kind: 'mesh'; prep: ModelPrep };
 
 /** Load the character. If it already has a full humanoid skeleton the animation is added directly. */
+export function prepareFromScene(scene: THREE.Object3D, flip?: boolean): ModelPrep { return prepareMeshes(scene, flip, []); }
+
 export async function inspectCharacter(glb: Blob, flip?: boolean): Promise<ModelCheck> {
   const gltf = await gltfLoader().parseAsync(await glb.arrayBuffer(), '');
   const bones = bonesOf(gltf.scene);
@@ -590,7 +592,7 @@ function segDist(px: number, py: number, pz: number, a: THREE.Vector3, b: THREE.
   return Math.sqrt(ex * ex + ey * ey + ez * ez);
 }
 
-type Seg = { bone: number; a: THREE.Vector3; b: THREE.Vector3; r: number; name: string };
+export type Seg = { bone: number; a: THREE.Vector3; b: THREE.Vector3; r: number; name: string };
 
 /**
  * Surface (geodesic) distance from every bone to every vertex: multi-source Dijkstra over the mesh edges,
@@ -598,7 +600,7 @@ type Seg = { bone: number; a: THREE.Vector3; b: THREE.Vector3; r: number; name: 
  * (UV seams, several parts) are one node. Search stops at a few bone thicknesses.
  * Returns null for meshes too large to do quickly.
  */
-function surfaceDistances(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: number, y: number) => boolean) {
+function surfaceDistances(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: number, y: number, z: number) => boolean) {
   let total = 0;
   for (const part of prep.parts) total += part.geo.getAttribute('position').count;
   if (total > 900000) return null;
@@ -660,7 +662,7 @@ function surfaceDistances(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: 
     const D = new Float32Array(N).fill(Infinity), sg = segs[s], cap = sg.r * 4;
     hs = 0;
     for (let v = 0; v < N; v++) {
-      if (!allowed(s, nx[v], ny[v])) continue;
+      if (!allowed(s, nx[v], ny[v], nz[v])) continue;
       const d = segDist(nx[v], ny[v], nz[v], sg.a, sg.b);
       if (d < sg.r * 0.6) { D[v] = d; push(d, v); }
     }
@@ -671,7 +673,7 @@ function surfaceDistances(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: 
       reached[v] = 1;
       for (let e = deg[v]; e < deg[v + 1]; e++) {
         const w = adj[e], d = d0 + len[e];
-        if (d < D[w] && d < cap && allowed(s, nx[w], ny[w])) { D[w] = d; push(d, w); }
+        if (d < D[w] && d < cap && allowed(s, nx[w], ny[w], nz[w])) { D[w] = d; push(d, w); }
       }
     }
     dist.push(D);
@@ -711,6 +713,13 @@ function skinWeights(prep: ModelPrep, J: Record<string, THREE.Vector3>, boneInde
     return true;
   };
 
+  return skinSegments(prep, segs, allowed);
+}
+
+/** Skin weights from bone segments: straight distance / bone thickness, limited by allowed() and by
+ * the distance along the surface. Used by the human and the animal rig. */
+export function skinSegments(prep: ModelPrep, segs: Seg[], allowed: (s: number, x: number, y: number, z: number) => boolean) {
+  const H = prep.box.max.y - prep.box.min.y;
   // Bone thickness: typical distance of the points that are closest to each bone (2 rounds).
   const p = prep.pts;
   for (let round = 0; round < 2; round++) {
@@ -718,7 +727,7 @@ function skinWeights(prep: ModelPrep, J: Record<string, THREE.Vector3>, boneInde
     for (let i = 0; i < p.length; i += 9) {
       let bi = -1, bd = Infinity;
       for (let s = 0; s < segs.length; s++) {
-        if (!allowed(s, p[i], p[i + 1])) continue;
+        if (!allowed(s, p[i], p[i + 1], p[i + 2])) continue;
         const d = segDist(p[i], p[i + 1], p[i + 2], segs[s].a, segs[s].b) / segs[s].r;
         if (d < bd) { bd = d; bi = s; }
       }
@@ -745,7 +754,7 @@ function skinWeights(prep: ModelPrep, J: Record<string, THREE.Vector3>, boneInde
     for (let v = 0; v < pos.count; v++) {
       const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
       for (let s = 0; s < segs.length; s++) {
-        if (!allowed(s, x, y)) { dn[s] = 1e9; continue; }
+        if (!allowed(s, x, y, z)) { dn[s] = 1e9; continue; }
         const g = geo ? geo.dist[s][geo.node[base + v]] : Infinity;
         // straight distance decides the blend; the surface distance only rules out bones that are far away
         // along the mesh (they would drag this part along when they move)
