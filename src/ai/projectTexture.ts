@@ -86,6 +86,37 @@ function padOpaque(src: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
+/**
+ * The picture with its outer rim (anti-aliased background fringe, dark outline, rim light) cut away and
+ * refilled from the colours further in. Surfaces that face sideways see the picture's edge stretched
+ * across them; with this tile they get the character's own colour instead of white/dark streaks.
+ */
+function insetTile(keyed: HTMLCanvasElement, r: number): HTMLCanvasElement {
+  const w = keyed.width, h = keyed.height, c = canvas(w, h), x = ctx2d(c);
+  x.drawImage(keyed, 0, 0);
+  const id = x.getImageData(0, 0, w, h), d = id.data;
+  const a = new Uint8Array(w * h), t = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) a[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+  // square erosion: running minimum over 2r+1 pixels, rows then columns
+  for (let y = 0; y < h; y++) {
+    let run = 0;
+    for (let xx = 0; xx < w; xx++) { run = a[y * w + xx] ? run + 1 : 0; t[y * w + xx] = run > 2 * r ? 1 : 0; }
+    for (let xx = 0; xx < w; xx++) a[y * w + xx] = 0;
+    for (let xx = 0; xx < w; xx++) if (t[y * w + xx]) a[y * w + xx - r] = 1;
+  }
+  for (let xx = 0; xx < w; xx++) {
+    let run = 0;
+    for (let y = 0; y < h; y++) { run = a[y * w + xx] ? run + 1 : 0; t[y * w + xx] = run > 2 * r ? 1 : 0; }
+    for (let y = 0; y < h; y++) a[y * w + xx] = 0;
+    for (let y = 0; y < h; y++) if (t[y * w + xx]) a[(y - r) * w + xx] = 1;
+  }
+  let kept = 0;
+  for (let i = 0; i < w * h; i++) { if (!a[i]) d[i * 4 + 3] = 0; else kept++; }
+  if (kept < w * h * 0.02) return padOpaque(keyed); // too thin to erode
+  x.putImageData(id, 0, 0);
+  return padOpaque(c);
+}
+
 /** Inside the character: colour of the nearest silhouette edge (a few pixels in). Used for the back. */
 function edgeColourTile(keyed: HTMLCanvasElement, tw: number, th: number): HTMLCanvasElement {
   const lw = 160, lh = Math.max(8, Math.round((160 * keyed.height) / keyed.width));
@@ -916,6 +947,11 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   if (sideViews[1]) ax2.drawImage(sideViews[1].tile, tw * 2, 0, tw, th);
   if (sideViews[-1]) ax2.drawImage(sideViews[-1].tile, tw * 3, 0, tw, th);
   ax2.drawImage(padOpaque(keyed), 0, 0);
+  // Without side pictures, tile 3 holds the front picture (mixed with the back picture, if given) with the
+  // rim cut away, for the surfaces that face sideways (see insetTile).
+  const insetSides = !sideViews[1] && !sideViews[-1];
+  const rim = Math.max(2, Math.round(tw * 0.015));
+  if (insetSides) ax2.drawImage(insetTile(keyed, rim), tw * 2, 0);
   let usedBackImage = false, backFlipped = false, backMatch = 0;
   if (opts.backImage) {
     const backBmp = await createImageBitmap(opts.backImage);
@@ -931,6 +967,22 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
     const asBack = iou(frontRef, backMask, gw, gh, true), asSame = iou(frontRef, backMask, gw, gh, false);
     backFlipped = asSame > asBack + 0.02;
     backMatch = Math.max(asBack, asSame);
+    if (insetSides) {
+      // sides: half front picture, half back picture (lined up left↔right), so the colour does not jump
+      // where the front picture ends and the back one begins
+      const ib = insetTile(backKeyed, rim);
+      const bc = canvas(tw, th), bx = ctx2d(bc);
+      if (!backFlipped) { bx.translate(tw, 0); bx.scale(-1, 1); }
+      bx.drawImage(ib, 0, 0);
+      const fd = ax2.getImageData(tw * 2, 0, tw, th), bd = bx.getImageData(0, 0, tw, th).data, f = fd.data;
+      // mix only where both pictures agree roughly (same material); where they differ (face skin in front,
+      // hair behind) keep the front picture, whose edge already shows what the side looks like
+      for (let i = 0; i < f.length; i += 4) {
+        const diff = Math.abs(f[i] - bd[i]) + Math.abs(f[i + 1] - bd[i + 1]) + Math.abs(f[i + 2] - bd[i + 2]);
+        if (diff < 90) { f[i] = (f[i] + bd[i]) >> 1; f[i + 1] = (f[i + 1] + bd[i + 1]) >> 1; f[i + 2] = (f[i + 2] + bd[i + 2]) >> 1; }
+      }
+      ax2.putImageData(fd, tw * 2, 0);
+    }
   } else {
     ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
   }
@@ -970,14 +1022,16 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         }
       }
       if (facing >= -0.15 && !seenFront) hidden++;
+      const sideways = insetSides && Math.abs(n.x) > 0.5 && Math.abs(n.x) > Math.abs(n.z);
+      const hh = sideways ? 0 : half;
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
         // A picture taken from behind shows the character mirrored left↔right.
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
-        if (half === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
+        if (hh === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         let v = (p.y - box.min.y) / (size.y || 1);
-        let slot = half === 0 ? 0 : 1;
+        let slot = sideways ? 2 : hh === 0 ? 0 : 1;
         if (sideCam) {
           const f = sideViews[sideCam].fit;
           let su = (p.z - box.min.z) / (size.z || 1); // seen from −X: image right = +Z
@@ -985,7 +1039,8 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
           u = (su - f.tx - (1 - f.sx) / 2) / f.sx;
           v = 1 - ((1 - v) - f.ty - (1 - f.sy) / 2) / f.sy;
           slot = sideCam === 1 ? 2 : 3;
-        } else if (half === 0) { [u, v] = faceWarp(u, visorV(p, v)); [u, v] = toPicture(u, v); } // front picture: silhouette-fitted + per-part detail alignment
+        } else if (sideways) [u, v] = toPicture(u, v);
+        else if (hh === 0) { [u, v] = faceWarp(u, visorV(p, v)); [u, v] = toPicture(u, v); } // front picture: silhouette-fitted + per-part detail alignment
         uv[(i + k) * 2] = (slot + THREE.MathUtils.clamp(u, 0.001, 0.999)) / 4;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
       });
