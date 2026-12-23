@@ -974,14 +974,21 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       const bc = canvas(tw, th), bx = ctx2d(bc);
       if (!backFlipped) { bx.translate(tw, 0); bx.scale(-1, 1); }
       bx.drawImage(ib, 0, 0);
-      const fd = ax2.getImageData(tw * 2, 0, tw, th), bd = bx.getImageData(0, 0, tw, th).data, f = fd.data;
-      // mix only where both pictures agree roughly (same material); where they differ (face skin in front,
-      // hair behind) keep the front picture, whose edge already shows what the side looks like
+      const fd = ax2.getImageData(tw * 2, 0, tw, th), f = fd.data;
+      const bdI = bx.getImageData(0, 0, tw, th), bd = bdI.data;
+      // Where both pictures show about the same colour (same material) the two side tiles get the same
+      // mix, so there is no seam where front meets back. Where they differ (an eye in front, rock behind)
+      // each side keeps its own picture: the front half of the side the front, the back half the back.
       for (let i = 0; i < f.length; i += 4) {
         const diff = Math.abs(f[i] - bd[i]) + Math.abs(f[i + 1] - bd[i + 1]) + Math.abs(f[i + 2] - bd[i + 2]);
-        if (diff < 90) { f[i] = (f[i] + bd[i]) >> 1; f[i + 1] = (f[i + 1] + bd[i + 1]) >> 1; f[i + 2] = (f[i + 2] + bd[i + 2]) >> 1; }
+        if (diff < 160) for (let k = 0; k < 3; k++) f[i + k] = bd[i + k] = (f[i + k] + bd[i + k]) >> 1;
       }
       ax2.putImageData(fd, tw * 2, 0);
+      // tile 4 holds the back side in the back picture's own orientation (undo the mirroring above)
+      bx.putImageData(bdI, 0, 0);
+      ax2.save(); ax2.beginPath(); ax2.rect(tw * 3, 0, tw, th); ax2.clip();
+      if (!backFlipped) { ax2.translate(tw * 4, 0); ax2.scale(-1, 1); ax2.drawImage(bc, 0, 0); } else ax2.drawImage(bc, tw * 3, 0);
+      ax2.restore();
     }
   } else {
     ax2.drawImage(edgeColourTile(keyed, tw, th), tw, 0);
@@ -1023,7 +1030,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       }
       if (facing >= -0.15 && !seenFront) hidden++;
       const sideways = insetSides && Math.abs(n.x) > 0.5 && Math.abs(n.x) > Math.abs(n.z);
-      const hh = sideways ? 0 : half;
+      const hh = half;
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
@@ -1031,7 +1038,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         // (unless the picture was drawn facing the same way as the front, see backFlipped).
         if (hh === 0.5 && usedBackImage && !backFlipped) u = 1 - u;
         let v = (p.y - box.min.y) / (size.y || 1);
-        let slot = sideways ? 2 : hh === 0 ? 0 : 1;
+        let slot = sideways ? (hh === 0 ? 2 : usedBackImage ? 3 : 1) : hh === 0 ? 0 : 1;
         if (sideCam) {
           const f = sideViews[sideCam].fit;
           let su = (p.z - box.min.z) / (size.z || 1); // seen from −X: image right = +Z
@@ -1039,7 +1046,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
           u = (su - f.tx - (1 - f.sx) / 2) / f.sx;
           v = 1 - ((1 - v) - f.ty - (1 - f.sy) / 2) / f.sy;
           slot = sideCam === 1 ? 2 : 3;
-        } else if (sideways) [u, v] = toPicture(u, v);
+        } else if (sideways && hh === 0) [u, v] = toPicture(u, v);
         else if (hh === 0) { [u, v] = faceWarp(u, visorV(p, v)); [u, v] = toPicture(u, v); } // front picture: silhouette-fitted + per-part detail alignment
         uv[(i + k) * 2] = (slot + THREE.MathUtils.clamp(u, 0.001, 0.999)) / 4;
         uv[(i + k) * 2 + 1] = THREE.MathUtils.clamp(v, 0.001, 0.999);
