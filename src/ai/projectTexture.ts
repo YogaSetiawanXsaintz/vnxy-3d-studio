@@ -384,7 +384,8 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // Picture: crop to the character, key out the background.
   const bitmap = await createImageBitmap(image);
   const { bg, rect } = analyse(bitmap);
-  const tile = opts.tileSize ?? 1024;
+  // HD: keep the picture's own sharpness (up to 2048 px tall per view) instead of shrinking it to 1024
+  const tile = opts.tileSize ?? Math.min(2048, Math.max(1024, Math.round(Math.max(rect.w, rect.h))));
   const aspect = rect.w / rect.h;
   const tw = Math.max(16, Math.round(aspect >= 1 ? tile : tile * aspect));
   const th = Math.max(16, Math.round(aspect >= 1 ? tile / aspect : tile));
@@ -434,7 +435,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   // (e.g. a tail behind the head) must not get the front picture's colours — it would show the face.
   const sgn = fromBack ? -1 : 1;
   const DW = 320, DH = Math.max(16, Math.min(640, Math.round((DW * size.y) / (size.x || 1))));
-  const zFront = new Float32Array(DW * DH).fill(-Infinity);
+  const zFront = new Float32Array(DW * DH).fill(-Infinity), zBack = new Float32Array(DW * DH).fill(Infinity);
   const toD = (p: THREE.Vector3) => [((p.x - box.min.x) / (size.x || 1)) * DW, (1 - (p.y - box.min.y) / (size.y || 1)) * DH];
   for (const mesh of meshes) {
     const geo = mesh.geometry as THREE.BufferGeometry, pos = geo.getAttribute('position'), idx = geo.index;
@@ -457,6 +458,7 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
         if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) continue;
         const z = l1 * az + l2 * bz + l3 * cz, k = y * DW + x;
         if (z > zFront[k]) zFront[k] = z;
+        if (z < zBack[k]) zBack[k] = z;
       }
     }
   }
@@ -996,9 +998,12 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
   const texture = new THREE.CanvasTexture(atlas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.name = 'vnxy_projected';
-  const material = new THREE.MeshStandardMaterial({
-    map: texture, roughness: 0.9, metalness: 0,
-    emissive: new THREE.Color(0xffffff), emissiveMap: texture, emissiveIntensity: 0.35, // keeps picture colours readable
+  texture.anisotropy = 8;
+  // collectible vinyl finish: soft satin surface with a light clear coat (shine on the curves), while a
+  // little self-light keeps the picture's colours readable in dark corners
+  const material = new THREE.MeshPhysicalMaterial({
+    map: texture, roughness: 0.55, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.35,
+    emissive: new THREE.Color(0xffffff), emissiveMap: texture, emissiveIntensity: 0.25,
     name: 'VNXY_Projected',
   });
 
@@ -1030,7 +1035,11 @@ export async function projectImageOntoModel(glb: Blob, image: Blob, opts: Projec
       }
       if (facing >= -0.15 && !seenFront) hidden++;
       const sideways = insetSides && Math.abs(n.x) > 0.5 && Math.abs(n.x) > Math.abs(n.z);
-      const hh = half;
+      // A sideways surface takes the front picture only on the front half of the body's depth, the back
+      // picture behind it (an ear or cheek at the edge of the front picture no longer runs to the back of
+      // the head). Where both pictures have the same colour the two tiles are identical, so no seam.
+      let hh = half;
+      if (sideways) { const k = cellOf(g); if (zBack[k] < Infinity && zFront[k] > -Infinity) hh = sgn * g.z >= (zFront[k] + zBack[k]) / 2 && seenFront ? 0 : 0.5; }
       [a, b, c].forEach((p, k) => {
         let u = (p.x - box.min.x) / (size.x || 1);
         if (fromBack) u = 1 - u;
