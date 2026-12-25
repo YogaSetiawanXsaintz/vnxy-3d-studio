@@ -114,7 +114,13 @@ function insetTile(keyed: HTMLCanvasElement, r: number): HTMLCanvasElement {
   for (let i = 0; i < w * h; i++) { if (!a[i]) d[i * 4 + 3] = 0; else kept++; }
   if (kept < w * h * 0.02) return padOpaque(keyed); // too thin to erode
   x.putImageData(id, 0, 0);
-  return padOpaque(c);
+  // soften: on sideways surfaces the picture is stretched a lot, so thin lines (hair strands, armor
+  // trim) would become long streaks; a light blur leaves smooth colour areas instead
+  const filled = padOpaque(c), out = canvas(w, h), ox = ctx2d(out);
+  ox.filter = `blur(${Math.max(1, Math.round(w * 0.012))}px)`;
+  ox.drawImage(filled, 0, 0);
+  ox.filter = 'none';
+  return out;
 }
 
 /** Inside the character: colour of the nearest silhouette edge (a few pixels in). Used for the back. */
